@@ -66,13 +66,11 @@ pub fn scan_directory<P: AsRef<Path>>(
     for entry in walker.into_iter() {
         match entry {
             Ok(entry) => {
-                if let Err(e) = process_entry(db, drive_id, &entry, &mut stats, &options, path) {
-                    eprintln!("Error processing {}: {}", entry.path().display(), e);
+                if let Err(_e) = process_entry(db, drive_id, &entry, &mut stats, &options, path) {
                     stats.errors += 1;
                 }
             }
-            Err(e) => {
-                eprintln!("Walk error: {}", e);
+            Err(_e) => {
                 stats.errors += 1;
             }
         }
@@ -113,8 +111,7 @@ fn process_entry(
 
     let metadata = match entry.metadata() {
         Ok(m) => m,
-        Err(e) => {
-            eprintln!("Failed to get metadata for {}: {}", path.display(), e);
+        Err(_e) => {
             return Ok(());
         }
     };
@@ -158,8 +155,7 @@ fn process_entry(
         match t.duration_since(std::time::UNIX_EPOCH) {
             Ok(d) => chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
                 .map(|dt| dt.with_timezone(&Utc)),
-            Err(e) => {
-                eprintln!("Warning: invalid mtime for {}: {}", path.display(), e);
+            Err(_e) => {
                 None
             }
         }
