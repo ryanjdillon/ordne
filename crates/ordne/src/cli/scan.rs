@@ -59,8 +59,9 @@ fn scan_single_drive(
 
     let stats = scan_directory(db, drive.id, &scan_path, ScanOptions::default(), Some(&|stats| {
         pb.set_message(format!(
-            "{} files | {} | {} errors",
+            "{} files | {} skipped | {} | {} errors",
             stats.files_scanned,
+            stats.files_skipped,
             format_bytes(stats.bytes_scanned as i64),
             stats.errors
         ));
@@ -69,6 +70,9 @@ fn scan_single_drive(
 
     println!("{} Scan completed", style("✓").green());
     println!("  Files indexed: {}", style(stats.files_scanned).cyan());
+    if stats.files_skipped > 0 {
+        println!("  Files skipped (unchanged): {}", style(stats.files_skipped).cyan());
+    }
     println!("  Directories scanned: {}", style(stats.dirs_scanned).cyan());
     println!("  Total size: {}", style(format_bytes(stats.bytes_scanned as i64)).cyan());
 
@@ -131,8 +135,9 @@ fn scan_all_drives(db: &mut SqliteDatabase, _verbose: bool) -> Result<()> {
 
         match scan_directory(db, drive.id, &mount_path, ScanOptions::default(), Some(&|stats| {
             pb.set_message(format!(
-                "{} files | {} | {} errors",
+                "{} files | {} skipped | {} | {} errors",
                 stats.files_scanned,
+                stats.files_skipped,
                 format_bytes(stats.bytes_scanned as i64),
                 stats.errors
             ));
@@ -142,11 +147,20 @@ fn scan_all_drives(db: &mut SqliteDatabase, _verbose: bool) -> Result<()> {
                 mark_drive_scanned(db.conn(), drive.id)?;
                 total_files += stats.files_scanned;
                 total_errors += stats.errors;
-                println!(
-                    "  {} files indexed, {} errors\n",
-                    stats.files_scanned,
-                    stats.errors
-                );
+                if stats.files_skipped > 0 {
+                    println!(
+                        "  {} files indexed, {} skipped, {} errors\n",
+                        stats.files_scanned,
+                        stats.files_skipped,
+                        stats.errors
+                    );
+                } else {
+                    println!(
+                        "  {} files indexed, {} errors\n",
+                        stats.files_scanned,
+                        stats.errors
+                    );
+                }
             }
             Err(e) => {
                 pb.finish_and_clear();

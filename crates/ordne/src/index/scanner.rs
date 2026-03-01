@@ -9,6 +9,7 @@ use walkdir::{DirEntry, WalkDir};
 #[derive(Debug, Clone, Default)]
 pub struct ScanStats {
     pub files_scanned: usize,
+    pub files_skipped: usize,
     pub dirs_scanned: usize,
     pub bytes_scanned: u64,
     pub symlinks_found: usize,
@@ -111,7 +112,7 @@ fn process_entry(
 
     let metadata = match entry.metadata() {
         Ok(m) => m,
-        Err(_e) => {
+        Err(e) => {
             return Ok(());
         }
     };
@@ -155,11 +156,19 @@ fn process_entry(
         match t.duration_since(std::time::UNIX_EPOCH) {
             Ok(d) => chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
                 .map(|dt| dt.with_timezone(&Utc)),
-            Err(_e) => {
+            Err(e) => {
                 None
             }
         }
     });
+
+    if let Ok(Some(existing)) = db.get_file_by_drive_and_path(drive_id, &relative_path) {
+        if existing.size_bytes == size_bytes && existing.modified_at == modified_at {
+            stats.files_skipped += 1;
+            stats.bytes_scanned += size_bytes as u64;
+            return Ok(());
+        }
+    }
 
     let file = File {
         id: 0,
