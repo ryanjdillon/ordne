@@ -64,6 +64,10 @@ pub fn scan_directory<P: AsRef<Path>>(
         walker = walker.max_depth(max_depth);
     }
 
+    const BATCH_SIZE: usize = 5_000;
+    let mut entries_in_batch: usize = 0;
+    db.begin_transaction()?;
+
     for entry in walker.into_iter() {
         match entry {
             Ok(entry) => {
@@ -75,10 +79,20 @@ pub fn scan_directory<P: AsRef<Path>>(
                 stats.errors += 1;
             }
         }
+
+        entries_in_batch += 1;
+        if entries_in_batch >= BATCH_SIZE {
+            db.commit_transaction()?;
+            db.begin_transaction()?;
+            entries_in_batch = 0;
+        }
+
         if let Some(cb) = &on_progress {
             cb(&stats);
         }
     }
+
+    db.commit_transaction()?;
 
     Ok(stats)
 }
@@ -112,7 +126,7 @@ fn process_entry(
 
     let metadata = match entry.metadata() {
         Ok(m) => m,
-        Err(e) => {
+        Err(_) => {
             return Ok(());
         }
     };
@@ -156,7 +170,7 @@ fn process_entry(
         match t.duration_since(std::time::UNIX_EPOCH) {
             Ok(d) => chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
                 .map(|dt| dt.with_timezone(&Utc)),
-            Err(e) => {
+            Err(_) => {
                 None
             }
         }

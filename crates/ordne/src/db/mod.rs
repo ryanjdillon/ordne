@@ -349,6 +349,8 @@ pub trait Database {
     fn get_file_by_drive_and_path(&self, drive_id: i64, path: &str) -> Result<Option<File>>;
     fn add_file(&mut self, file: &File) -> Result<i64>;
     fn update_file_status(&mut self, id: i64, status: FileStatus) -> Result<()>;
+    fn begin_transaction(&mut self) -> Result<()>;
+    fn commit_transaction(&mut self) -> Result<()>;
 }
 
 pub struct SqliteDatabase {
@@ -563,6 +565,16 @@ impl Database for SqliteDatabase {
 
     fn update_file_status(&mut self, id: i64, status: FileStatus) -> Result<()> {
         files::update_file_status(&self.conn, id, status)
+    }
+
+    fn begin_transaction(&mut self) -> Result<()> {
+        self.conn.execute_batch("BEGIN")?;
+        Ok(())
+    }
+
+    fn commit_transaction(&mut self) -> Result<()> {
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
     }
 }
 
