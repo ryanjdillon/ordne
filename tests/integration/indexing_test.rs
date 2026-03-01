@@ -82,7 +82,7 @@ fn test_end_to_end_scan_and_index() {
     let drive_id = db.add_drive(&drive).unwrap();
     assert!(drive_id > 0);
 
-    let stats = scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default()).unwrap();
+    let stats = scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default(), None).unwrap();
 
     assert_eq!(stats.files_scanned, 5);
     assert!(stats.bytes_scanned > 0);
@@ -127,7 +127,7 @@ fn test_scan_with_hidden_files() {
         ..Default::default()
     };
 
-    let stats = scan_directory(&mut db, drive_id, temp_dir.path(), options).unwrap();
+    let stats = scan_directory(&mut db, drive_id, temp_dir.path(), options, None).unwrap();
 
     assert_eq!(stats.files_scanned, 6);
 }
@@ -157,7 +157,7 @@ fn test_duplicate_detection_with_hashing() {
 
     let drive_id = db.add_drive(&drive).unwrap();
 
-    scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default()).unwrap();
+    scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default(), None).unwrap();
 
     let all_files = files::list_files_by_drive(db.conn(), drive_id).unwrap();
 
@@ -260,8 +260,8 @@ fn test_cross_drive_duplicate_detection() {
     };
     let drive2_id = db.add_drive(&drive2).unwrap();
 
-    scan_directory(&mut db, drive1_id, temp_dir1.path(), ScanOptions::default()).unwrap();
-    scan_directory(&mut db, drive2_id, temp_dir2.path(), ScanOptions::default()).unwrap();
+    scan_directory(&mut db, drive1_id, temp_dir1.path(), ScanOptions::default(), None).unwrap();
+    scan_directory(&mut db, drive2_id, temp_dir2.path(), ScanOptions::default(), None).unwrap();
 
     let files1 = files::list_files_by_drive(db.conn(), drive1_id).unwrap();
     let files2 = files::list_files_by_drive(db.conn(), drive2_id).unwrap();
@@ -365,7 +365,7 @@ fn test_rescan_updates_existing_files() {
     };
     let drive_id = db.add_drive(&drive).unwrap();
 
-    scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default()).unwrap();
+    scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default(), None).unwrap();
     let files_before = files::list_files_by_drive(db.conn(), drive_id).unwrap();
     assert_eq!(files_before.len(), 1);
 
@@ -374,7 +374,7 @@ fn test_rescan_updates_existing_files() {
         .write_all(b"modified content with more bytes")
         .unwrap();
 
-    scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default()).unwrap();
+    scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default(), None).unwrap();
     let files_after = files::list_files_by_drive(db.conn(), drive_id).unwrap();
     assert_eq!(files_after.len(), 1);
 
@@ -405,7 +405,7 @@ fn test_drive_statistics() {
     };
     let drive_id = db.add_drive(&drive).unwrap();
 
-    scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default()).unwrap();
+    scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default(), None).unwrap();
 
     let stats = files::get_drive_statistics(db.conn(), drive_id).unwrap();
     assert_eq!(stats.file_count, 5);

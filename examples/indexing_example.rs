@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     println!("Scanning /tmp with max depth 3...");
-    let stats = scan_directory(&mut db, drive_id, "/tmp", options)?;
+    let stats = scan_directory(&mut db, drive_id, "/tmp", options, None)?;
     println!("Scan complete:");
     println!("  Files: {}", stats.files_scanned);
     println!("  Dirs: {}", stats.dirs_scanned);

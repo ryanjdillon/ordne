@@ -490,7 +490,7 @@ impl OrdneServer {
                 include_hidden: false,
             };
 
-            let stats = scan_directory(db, drive.id, &std::path::PathBuf::from(&mount_path), scan_opts)
+            let stats = scan_directory(db, drive.id, &std::path::PathBuf::from(&mount_path), scan_opts, None)
                 .map_err(|e| e.to_string())?;
 
             let response = serde_json::json!({
@@ -540,6 +540,7 @@ impl OrdneServer {
                 drive.id,
                 &std::path::PathBuf::from(&mount_path),
                 scan_opts,
+                None,
             )
             .map_err(|e| e.to_string())?;
 

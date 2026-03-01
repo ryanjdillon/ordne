@@ -48,6 +48,7 @@ pub fn scan_directory<P: AsRef<Path>>(
     drive_id: i64,
     path: P,
     options: ScanOptions,
+    on_progress: Option<&dyn Fn(&ScanStats)>,
 ) -> Result<ScanStats> {
     let path = path.as_ref();
     let mut stats = ScanStats::default();
@@ -74,6 +75,9 @@ pub fn scan_directory<P: AsRef<Path>>(
                 eprintln!("Walk error: {}", e);
                 stats.errors += 1;
             }
+        }
+        if let Some(cb) = &on_progress {
+            cb(&stats);
         }
     }
 
@@ -250,7 +254,7 @@ mod tests {
         };
         let drive_id = db.add_drive(&drive).unwrap();
 
-        let stats = scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default()).unwrap();
+        let stats = scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default(), None).unwrap();
 
         assert_eq!(stats.files_scanned, 0);
         assert_eq!(stats.dirs_scanned, 1);
@@ -285,7 +289,7 @@ mod tests {
         };
         let drive_id = db.add_drive(&drive).unwrap();
 
-        let stats = scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default()).unwrap();
+        let stats = scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default(), None).unwrap();
 
         assert_eq!(stats.files_scanned, 2);
         assert!(stats.bytes_scanned > 0);
@@ -320,7 +324,7 @@ mod tests {
         };
         let drive_id = db.add_drive(&drive).unwrap();
 
-        let stats = scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default()).unwrap();
+        let stats = scan_directory(&mut db, drive_id, temp_dir.path(), ScanOptions::default(), None).unwrap();
 
         assert_eq!(stats.files_scanned, 1);
         assert_eq!(stats.dirs_scanned, 2);
@@ -371,7 +375,7 @@ mod tests {
             max_depth: Some(2),
             ..Default::default()
         };
-        let stats = scan_directory(&mut db, drive_id, temp_dir.path(), options).unwrap();
+        let stats = scan_directory(&mut db, drive_id, temp_dir.path(), options, None).unwrap();
 
         assert_eq!(stats.files_scanned, 1);
     }

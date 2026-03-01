@@ -41,7 +41,7 @@ pub fn handle_dedup_command(
                 include_hidden: false,
             };
 
-            let stats = ordne_lib::scan_directory(db, drive_info.id, mount_path, scan_opts)?;
+            let stats = ordne_lib::scan_directory(db, drive_info.id, mount_path, scan_opts, None)?;
             let algorithm = DedupAlgorithm::from_str(&algorithm)?;
 
             let result = refresh_duplicates_for_drive(db, drive_info.id, algorithm, rehash)?;
