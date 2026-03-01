@@ -154,6 +154,17 @@ fn process_entry(
 
     let size_bytes = if is_symlink { 0 } else { metadata.len() as i64 };
 
+    let modified_at = metadata.modified().ok().and_then(|t| {
+        match t.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
+                .map(|dt| dt.with_timezone(&Utc)),
+            Err(e) => {
+                eprintln!("Warning: invalid mtime for {}: {}", path.display(), e);
+                None
+            }
+        }
+    });
+
     let file = File {
         id: 0,
         drive_id,
@@ -165,12 +176,7 @@ fn process_entry(
         md5_hash: None,
         blake3_hash: None,
         created_at: None,
-        modified_at: metadata.modified().ok().map(|t| {
-            let duration = t.duration_since(std::time::UNIX_EPOCH).unwrap();
-            chrono::DateTime::from_timestamp(duration.as_secs() as i64, 0)
-                .unwrap()
-                .with_timezone(&Utc)
-        }),
+        modified_at,
         inode: Some(metadata.ino() as i64),
         device_num: Some(metadata.dev() as i64),
         nlinks: Some(metadata.nlink() as i32),
