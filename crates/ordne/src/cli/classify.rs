@@ -113,7 +113,7 @@ fn run_interactive_classification(
     _db: &mut SqliteDatabase,
     rules: &ClassificationRules,
     files: Vec<ordne_lib::File>,
-    verbose: bool,
+    _verbose: bool,
 ) -> Result<()> {
     println!("{} Starting interactive classification...\n", style(">>>").cyan());
 
@@ -126,29 +126,5 @@ fn run_interactive_classification(
     println!("  Classified: {}", style(classified).green());
     println!("  Skipped: {}", style(skipped).yellow());
 
-    if 0 > 0 {
-        println!("  New rules created: {}", style(0).cyan());
-
-        if let Some(config_path) = get_config_save_path() {
-            println!("\n{} Save new rules to {}? (y/n)", style("?").yellow(), config_path.display());
-
-            use dialoguer::Confirm;
-            if Confirm::new().interact()? {
-                let updated_rules = rules.clone();
-                updated_rules.save_to_file(&config_path)?;
-                println!("{} Rules saved", style("✓").green());
-            }
-        }
-    }
-
-    if verbose && classified > 0 {
-        println!("\nRun 'ordne query category <name>' to view classified files");
-    }
-
     Ok(())
-}
-
-fn get_config_save_path() -> Option<PathBuf> {
-    let xdg = xdg::BaseDirectories::new().ok()?;
-    xdg.place_config_file("ordne/ordne.toml").ok()
 }
