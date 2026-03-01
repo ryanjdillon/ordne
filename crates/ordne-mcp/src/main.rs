@@ -19,15 +19,23 @@ async fn main() -> Result<()> {
 
     let args = Args::parse();
 
-    let db_path = args.db.unwrap_or_else(|| {
+    let db_path = if let Some(path) = args.db {
+        path
+    } else if let Ok(env_path) = std::env::var("ORDNE_DB") {
+        PathBuf::from(env_path)
+    } else {
         let xdg_dirs = xdg::BaseDirectories::with_prefix("ordne").unwrap();
         xdg_dirs
             .place_data_file("ordne.db")
             .expect("Failed to create data directory")
-    });
+    };
 
     log::info!("Starting ordne MCP server");
     log::info!("Database: {:?}", db_path);
+
+    if let Some(parent) = db_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
 
     let mut db = ordne_lib::SqliteDatabase::open(&db_path)?;
     db.initialize()?;

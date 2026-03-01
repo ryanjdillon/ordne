@@ -55,6 +55,8 @@ Cargo workspace with two crates:
 | `classify/` | Rule engine — TOML-based glob/extension/age/size rules (`rules.rs`), interactive TUI classification (`interactive.rs`) |
 | `migrate/` | Migration engine — plan generation (`planner.rs`), execution loop (`engine.rs`), rsync/rclone wrappers, hash verification, space management, rollback |
 | `cli/` | Command handlers — one file per subcommand, `Commands` enum in `mod.rs` dispatches to each |
+| `policy.rs` | Policy-driven workflows — `Policy` struct with scope, rules, plans, safety, schedule sections |
+| `util/` | Shared helpers — `format.rs` (display formatting), `progress.rs` (progress tracking) |
 | `config.rs` | XDG Base Directory config, `ORDNE_DB` env var, `--db` flag resolution |
 | `error.rs` | `OrdneError` enum (thiserror) and `Result<T>` alias |
 
@@ -84,6 +86,12 @@ These must always hold and are tested in `tests/integration/safety_test.rs`:
 3. Respect 50% space headroom
 4. All destructive operations logged to `audit_log`
 5. Dry-run is the default mode
+
+### Agent Policy
+
+- Prefer native duplicate discovery via `dedup_refresh` (MCP) or `ordne dedup refresh` (CLI) over rmlint.
+- Treat `rmlint_import` / `ordne rmlint import` as a non-standard path, used only when explicitly approved by the user.
+- When using rmlint import, use replacement mode (`clear_existing_duplicates: true` or `--replace`) only when the user asks to replace current duplicate grouping state.
 
 ### External Tool Dependencies
 
