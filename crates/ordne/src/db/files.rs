@@ -124,6 +124,24 @@ pub fn get_file(conn: &Connection, id: i64) -> Result<Option<File>> {
     .map_err(Into::into)
 }
 
+pub fn get_file_by_drive_and_path(conn: &Connection, drive_id: i64, path: &str) -> Result<Option<File>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, drive_id, path, abs_path, filename, extension, size_bytes,
+                md5_hash, blake3_hash, created_at, modified_at, inode, device_num, nlinks,
+                mime_type, is_symlink, symlink_target, git_remote_url,
+                category, subcategory, target_path, target_drive_id,
+                priority, duplicate_group, is_original, rmlint_type, status,
+                migrated_to, migrated_to_drive, migrated_at, verified_hash, error, indexed_at
+         FROM files WHERE drive_id = ?1 AND path = ?2",
+    )?;
+
+    let file = stmt
+        .query_row((drive_id, path), file_from_row)
+        .optional()?;
+
+    Ok(file)
+}
+
 pub fn update_file_status(conn: &Connection, id: i64, status: FileStatus) -> Result<()> {
     conn.execute(
         "UPDATE files SET status = ?1 WHERE id = ?2",

@@ -346,6 +346,7 @@ pub trait Database {
     fn list_drives(&self) -> Result<Vec<Drive>>;
     fn update_drive_online_status(&mut self, label: &str, is_online: bool) -> Result<()>;
     fn get_file(&self, id: i64) -> Result<Option<File>>;
+    fn get_file_by_drive_and_path(&self, drive_id: i64, path: &str) -> Result<Option<File>>;
     fn add_file(&mut self, file: &File) -> Result<i64>;
     fn update_file_status(&mut self, id: i64, status: FileStatus) -> Result<()>;
 }
@@ -550,6 +551,10 @@ impl Database for SqliteDatabase {
 
     fn get_file(&self, id: i64) -> Result<Option<File>> {
         files::get_file(&self.conn, id)
+    }
+
+    fn get_file_by_drive_and_path(&self, drive_id: i64, path: &str) -> Result<Option<File>> {
+        files::get_file_by_drive_and_path(&self.conn, drive_id, path)
     }
 
     fn add_file(&mut self, file: &File) -> Result<i64> {
