@@ -3,7 +3,19 @@ use rusqlite::Connection;
 
 pub const SCHEMA_VERSION: i32 = 1;
 
+pub fn set_pragmas(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -64000;
+         PRAGMA foreign_keys = ON;",
+    )?;
+    Ok(())
+}
+
 pub fn initialize_schema(conn: &Connection) -> Result<()> {
+    set_pragmas(conn)?;
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS schema_version (
