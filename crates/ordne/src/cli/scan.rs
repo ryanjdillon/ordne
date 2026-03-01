@@ -2,6 +2,8 @@ use ordne_lib::{Result, OrdneError};
 use console::style;
 use ordne_lib::{Database, SqliteDatabase, scan_directory, ScanOptions, db::drives::mark_drive_scanned};
 use std::path::PathBuf;
+use crate::util::progress::create_scan_spinner;
+use crate::util::format::format_bytes;
 
 pub fn handle_scan_command(
     db: &mut SqliteDatabase,
@@ -48,21 +50,27 @@ fn scan_single_drive(
         return Err(OrdneError::FileNotFound(scan_path));
     }
 
-    println!(
+    let pb = create_scan_spinner(&format!(
         "{} Scanning drive '{}' at {}...",
         style(">>>").cyan(),
         style(label).bold(),
         scan_path.display()
-    );
+    ));
 
-    let stats = scan_directory(db, drive.id, &scan_path, ScanOptions::default())?;
+    let stats = scan_directory(db, drive.id, &scan_path, ScanOptions::default(), Some(&|stats| {
+        pb.set_message(format!(
+            "{} files | {} | {} errors",
+            stats.files_scanned,
+            format_bytes(stats.bytes_scanned as i64),
+            stats.errors
+        ));
+    }))?;
+    pb.finish_and_clear();
 
-    mark_drive_scanned(db.conn(), drive.id)?;
-
-    println!("\n{} Scan completed", style("✓").green());
+    println!("{} Scan completed", style("✓").green());
     println!("  Files indexed: {}", style(stats.files_scanned).cyan());
     println!("  Directories scanned: {}", style(stats.dirs_scanned).cyan());
-    println!("  Total size: {}", style(crate::util::format::format_bytes(stats.bytes_scanned as i64)).cyan());
+    println!("  Total size: {}", style(format_bytes(stats.bytes_scanned as i64)).cyan());
 
     if stats.errors > 0 {
         println!("  Errors: {}", style(stats.errors).yellow());
@@ -115,14 +123,22 @@ fn scan_all_drives(db: &mut SqliteDatabase, _verbose: bool) -> Result<()> {
             continue;
         }
 
-        println!(
+        let pb = create_scan_spinner(&format!(
             "{} Scanning '{}'...",
             style(">>>").cyan(),
             style(&drive.label).bold()
-        );
+        ));
 
-        match scan_directory(db, drive.id, &mount_path, ScanOptions::default()) {
+        match scan_directory(db, drive.id, &mount_path, ScanOptions::default(), Some(&|stats| {
+            pb.set_message(format!(
+                "{} files | {} | {} errors",
+                stats.files_scanned,
+                format_bytes(stats.bytes_scanned as i64),
+                stats.errors
+            ));
+        })) {
             Ok(stats) => {
+                pb.finish_and_clear();
                 mark_drive_scanned(db.conn(), drive.id)?;
                 total_files += stats.files_scanned;
                 total_errors += stats.errors;
@@ -133,6 +149,7 @@ fn scan_all_drives(db: &mut SqliteDatabase, _verbose: bool) -> Result<()> {
                 );
             }
             Err(e) => {
+                pb.finish_and_clear();
                 println!("  {}: {}\n", style("Error").red(), e);
                 total_errors += 1;
             }
