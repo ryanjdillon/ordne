@@ -39,17 +39,20 @@ pub fn handle_plan_command(
 
 #[derive(clap::Subcommand)]
 pub enum PlanSubcommand {
+    /// Create a migration plan
     Create {
+        #[arg(help = "Plan type: delete-trash, dedup, migrate, offload",
+               long_help = "Plan type:\n  delete-trash  Delete files classified as trash\n  dedup         Remove duplicate files, keeping one original\n  migrate       Copy files to a target drive\n  offload       Copy files to a target drive, then delete from source")]
         plan_type: String,
         #[arg(long, help = "Source drive label")]
         source_drive: Option<String>,
-        #[arg(long, help = "Target drive label")]
+        #[arg(long, help = "Target drive label (migrate, offload)")]
         target_drive: Option<String>,
-        #[arg(long, help = "Category filter")]
+        #[arg(long, help = "Category filter (default: trash for delete-trash)")]
         category_filter: Option<String>,
-        #[arg(long, help = "Duplicate group ID (dedup plans)")]
+        #[arg(long, help = "Duplicate group ID (dedup)")]
         duplicate_group: Option<i64>,
-        #[arg(long, help = "Original file ID to keep (dedup plans)")]
+        #[arg(long, help = "Original file ID to keep (dedup)")]
         original_file: Option<i64>,
     },
     List {
