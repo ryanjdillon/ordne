@@ -77,7 +77,7 @@ pub enum RuleType {
 
 /// Strategy for handling duplicate files.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum DuplicateStrategy {
     KeepOldest,
     KeepNewest,
@@ -576,7 +576,7 @@ mod tests {
         let toml = r#"
             [rules.duplicates]
             type = "duplicate"
-            keep_strategy = "keepoldest"
+            keep_strategy = "keep_oldest"
             category = "duplicate"
         "#;
 
