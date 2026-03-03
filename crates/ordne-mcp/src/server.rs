@@ -13,8 +13,8 @@ use ordne_lib::{
         DedupAlgorithm, RmlintImportOptions
     },
     migrate::{EngineOptions, MigrationEngine, Planner, PlannerOptions, RollbackEngine},
-    Backend, Database, Drive, DriveRole, FileStatus, PlanStatus, PlansDatabase, Priority,
-    SqliteDatabase, StepStatus,
+    Backend, BatchWriter, Database, Drive, DriveRole, FileStatus, PlanStatus, PlansDatabase,
+    Priority, SqliteDatabase, StepStatus,
 };
 use rmcp::{
     ServerHandler,
@@ -864,10 +864,12 @@ impl OrdneServer {
             let mut classified = 0;
             let mut skipped = 0;
 
+            let mut batch = BatchWriter::default(db.conn()).map_err(|e| e.to_string())?;
+
             for file in files {
                 if let Some(rule_match) = engine.classify(&file).map_err(|e| e.to_string())? {
                     update_file_classification(
-                        db.conn(),
+                        batch.conn(),
                         file.id,
                         &rule_match.category,
                         rule_match.subcategory.as_deref(),
@@ -878,7 +880,10 @@ impl OrdneServer {
                 } else {
                     skipped += 1;
                 }
+                batch.tick().map_err(|e| e.to_string())?;
             }
+
+            batch.finish().map_err(|e| e.to_string())?;
 
             serde_json::to_string_pretty(&serde_json::json!({
                 "classified": classified,

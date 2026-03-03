@@ -1,7 +1,7 @@
 use ordne_lib::Result;
 use console::style;
 use ordne_lib::{
-    SqliteDatabase, ClassificationRules, RuleEngine, InteractiveClassifier,
+    SqliteDatabase, ClassificationRules, RuleEngine, InteractiveClassifier, BatchWriter,
 };
 use std::path::PathBuf;
 
@@ -70,6 +70,8 @@ fn run_automatic_classification(
         Some(crate::util::progress::create_progress_bar(files.len() as u64, "Classifying files", quiet))
     };
 
+    let mut batch = BatchWriter::default(db.conn())?;
+
     for file in files {
         if let Some(pb) = &pb {
             pb.inc(1);
@@ -77,7 +79,7 @@ fn run_automatic_classification(
 
         if let Some(rule_match) = engine.classify(&file)? {
             ordne_lib::db::files::update_file_classification(
-                db.conn(),
+                batch.conn(),
                 file.id,
                 &rule_match.category,
                 rule_match.subcategory.as_deref(),
@@ -100,7 +102,11 @@ fn run_automatic_classification(
                 println!("  {}: {} (no matching rule)", style("·").dim(), file.filename);
             }
         }
+
+        batch.tick()?;
     }
+
+    batch.finish()?;
 
     if let Some(pb) = pb {
         pb.finish_and_clear();
