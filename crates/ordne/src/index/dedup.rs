@@ -1,4 +1,5 @@
 use crate::db::{
+    batch::BatchWriter,
     duplicates::{assign_files_to_duplicate_group, clear_duplicate_assignments, clear_duplicate_groups, create_duplicate_group},
     files::{list_files_by_drive, update_file_hash},
     File,
@@ -67,6 +68,9 @@ pub fn refresh_duplicates_for_drive(
     let mut bytes_hashed: u64 = 0;
     let mut files_processed: usize = 0;
 
+    // Phase 1: Hash files (batched transaction for hash updates)
+    let mut batch = BatchWriter::default(db.conn())?;
+
     for file in files {
         if file.is_symlink || !std::path::Path::new(&file.abs_path).exists() {
             result.files_skipped += 1;
@@ -103,8 +107,8 @@ pub fn refresh_duplicates_for_drive(
             match computed {
                 Ok(hash) => {
                     match algorithm {
-                        DedupAlgorithm::Md5 => update_file_hash(db.conn(), file.id, Some(&hash), None)?,
-                        DedupAlgorithm::Blake3 => update_file_hash(db.conn(), file.id, None, Some(&hash))?,
+                        DedupAlgorithm::Md5 => update_file_hash(batch.conn(), file.id, Some(&hash), None)?,
+                        DedupAlgorithm::Blake3 => update_file_hash(batch.conn(), file.id, None, Some(&hash))?,
                     }
                     result.files_hashed += 1;
                     bytes_hashed += file.size_bytes as u64;
@@ -131,6 +135,7 @@ pub fn refresh_duplicates_for_drive(
 
         hash_map.entry(hash).or_default().push(file);
         files_processed += 1;
+        batch.tick()?;
 
         if let Some(cb) = &on_progress {
             cb(&DedupProgress {
@@ -144,6 +149,8 @@ pub fn refresh_duplicates_for_drive(
         }
     }
 
+    batch.finish()?;
+
     if let Some(cb) = &on_progress {
         cb(&DedupProgress {
             phase: DedupPhase::Grouping,
@@ -155,8 +162,11 @@ pub fn refresh_duplicates_for_drive(
         });
     }
 
-    clear_duplicate_assignments(db.conn())?;
-    clear_duplicate_groups(db.conn())?;
+    // Phase 2: Group duplicates (batched transaction for group inserts + assignments)
+    let mut batch = BatchWriter::default(db.conn())?;
+
+    clear_duplicate_assignments(batch.conn())?;
+    clear_duplicate_groups(batch.conn())?;
 
     for (hash, files) in hash_map.into_iter() {
         if files.len() < 2 {
@@ -187,7 +197,7 @@ pub fn refresh_duplicates_for_drive(
         let cross_drive = drives_vec.len() > 1;
 
         let group_id = create_duplicate_group(
-            db.conn(),
+            batch.conn(),
             &hash,
             file_ids.len() as i32,
             total_waste_bytes,
@@ -196,11 +206,14 @@ pub fn refresh_duplicates_for_drive(
             cross_drive,
         )?;
 
-        assign_files_to_duplicate_group(db.conn(), &file_ids, group_id, original_id)?;
+        assign_files_to_duplicate_group(batch.conn(), &file_ids, group_id, original_id)?;
 
         result.groups_created += 1;
         result.duplicate_files_assigned += file_ids.len();
+        batch.tick()?;
     }
+
+    batch.finish()?;
 
     Ok(result)
 }

@@ -1,9 +1,10 @@
-use crate::db::{Database, File, FileStatus, Priority};
+use crate::db::{SqliteDatabase, File, FileStatus, Priority, batch::BatchWriter, files};
 use crate::error::{OrdneError, Result};
 use chrono::Utc;
+use rusqlite::Connection;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path};
+use std::path::Path;
 use walkdir::{DirEntry, WalkDir};
 
 #[derive(Debug, Clone, Default)]
@@ -45,7 +46,7 @@ impl Default for ScanOptions {
 ///
 /// Returns statistics about the scan operation.
 pub fn scan_directory<P: AsRef<Path>>(
-    db: &mut dyn Database,
+    db: &mut SqliteDatabase,
     drive_id: i64,
     path: P,
     options: ScanOptions,
@@ -64,14 +65,12 @@ pub fn scan_directory<P: AsRef<Path>>(
         walker = walker.max_depth(max_depth);
     }
 
-    const BATCH_SIZE: usize = 5_000;
-    let mut entries_in_batch: usize = 0;
-    db.begin_transaction()?;
+    let mut batch = BatchWriter::default(db.conn())?;
 
     for entry in walker.into_iter() {
         match entry {
             Ok(entry) => {
-                if let Err(_e) = process_entry(db, drive_id, &entry, &mut stats, &options, path) {
+                if let Err(_e) = process_entry(batch.conn(), drive_id, &entry, &mut stats, &options, path) {
                     stats.errors += 1;
                 }
             }
@@ -80,25 +79,20 @@ pub fn scan_directory<P: AsRef<Path>>(
             }
         }
 
-        entries_in_batch += 1;
-        if entries_in_batch >= BATCH_SIZE {
-            db.commit_transaction()?;
-            db.begin_transaction()?;
-            entries_in_batch = 0;
-        }
+        batch.tick()?;
 
         if let Some(cb) = &on_progress {
             cb(&stats);
         }
     }
 
-    db.commit_transaction()?;
+    batch.finish()?;
 
     Ok(stats)
 }
 
 fn process_entry(
-    db: &mut dyn Database,
+    conn: &Connection,
     drive_id: i64,
     entry: &DirEntry,
     stats: &mut ScanStats,
@@ -176,7 +170,7 @@ fn process_entry(
         }
     });
 
-    if let Ok(Some(existing)) = db.get_file_by_drive_and_path(drive_id, &relative_path) {
+    if let Ok(Some(existing)) = files::get_file_by_drive_and_path(conn, drive_id, &relative_path) {
         if existing.size_bytes == size_bytes && existing.modified_at == modified_at {
             stats.files_skipped += 1;
             stats.bytes_scanned += size_bytes as u64;
@@ -220,7 +214,7 @@ fn process_entry(
         indexed_at: Utc::now(),
     };
 
-    db.add_file(&file)?;
+    files::add_file(conn, &file)?;
     stats.files_scanned += 1;
     stats.bytes_scanned += size_bytes as u64;
 
@@ -244,7 +238,7 @@ fn extract_git_remote<P: AsRef<Path>>(config_path: P) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::SqliteDatabase;
+    use crate::db::{Database, SqliteDatabase};
     use std::fs::File as StdFile;
     use std::io::Write;
     use tempfile::TempDir;
