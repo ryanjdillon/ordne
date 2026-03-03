@@ -44,7 +44,8 @@ async fn main() -> Result<()> {
 
     // Serve MCP server over stdio
     let (stdin, stdout) = (tokio::io::stdin(), tokio::io::stdout());
-    rmcp::serve_server(server, (stdin, stdout)).await?;
+    let service = rmcp::serve_server(server, (stdin, stdout)).await?;
+    service.waiting().await?;
 
     Ok(())
 }
