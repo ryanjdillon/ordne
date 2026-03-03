@@ -847,7 +847,7 @@ impl OrdneServer {
                 None
             };
 
-            let files = list_unclassified_files(db.conn(), drive_id, None)
+            let files = ordne_lib::db::files::list_unclassified_for_classify(db.conn(), drive_id, None)
                 .map_err(|e| e.to_string())?;
 
             if files.is_empty() {

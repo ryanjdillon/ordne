@@ -29,7 +29,7 @@ pub fn handle_classify_command(
         ClassificationRules { rules: std::collections::HashMap::new() }
     };
 
-    let unclassified = super::helpers::get_unclassified_files(db, None)?;
+    let unclassified = ordne_lib::db::files::list_unclassified_for_classify(db.conn(), None, None)?;
 
     if unclassified.is_empty() {
         println!("{}", style("No unclassified files found").green());

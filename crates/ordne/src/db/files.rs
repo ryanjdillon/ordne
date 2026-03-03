@@ -261,6 +261,77 @@ pub fn update_file_as_trash(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Slim query for classification: fetches only the columns the rule engine needs.
+/// Skips ORDER BY and avoids deserializing unused string/datetime fields.
+pub fn list_unclassified_for_classify(
+    conn: &Connection,
+    drive_id: Option<i64>,
+    limit: Option<u32>,
+) -> Result<Vec<File>> {
+    let mut query = String::from(
+        "SELECT id, path, abs_path, extension, size_bytes, modified_at, duplicate_group
+         FROM files WHERE category IS NULL AND status = 'indexed'",
+    );
+
+    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+    if let Some(drive_id) = drive_id {
+        query.push_str(" AND drive_id = ?");
+        params.push(Box::new(drive_id));
+    }
+
+    if let Some(limit) = limit {
+        query.push_str(&format!(" LIMIT {}", limit));
+    }
+
+    let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    let mut stmt = conn.prepare(&query)?;
+    let files = stmt
+        .query_map(param_refs.as_slice(), |row| {
+            Ok(File {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                abs_path: row.get(2)?,
+                extension: row.get(3)?,
+                size_bytes: row.get(4)?,
+                modified_at: row
+                    .get::<_, Option<String>>(5)?
+                    .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+                    .map(|dt| dt.with_timezone(&Utc)),
+                duplicate_group: row.get(6)?,
+                // Defaults for fields unused by the rule engine
+                drive_id: 0,
+                filename: String::new(),
+                md5_hash: None,
+                blake3_hash: None,
+                created_at: None,
+                inode: None,
+                device_num: None,
+                nlinks: None,
+                mime_type: None,
+                is_symlink: false,
+                symlink_target: None,
+                git_remote_url: None,
+                category: None,
+                subcategory: None,
+                target_path: None,
+                target_drive_id: None,
+                priority: Priority::Normal,
+                is_original: false,
+                rmlint_type: None,
+                status: FileStatus::Indexed,
+                migrated_to: None,
+                migrated_to_drive: None,
+                migrated_at: None,
+                verified_hash: None,
+                error: None,
+                indexed_at: Utc::now(),
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    Ok(files)
+}
+
 pub fn list_unclassified_files(
     conn: &Connection,
     drive_id: Option<i64>,
