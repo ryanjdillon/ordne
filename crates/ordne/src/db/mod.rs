@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod batch;
 pub mod drives;
 pub mod duplicates;
 pub mod files;

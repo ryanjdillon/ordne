@@ -11,7 +11,7 @@ pub use config::Config;
 pub use db::{
     AuditDatabase, AuditLogEntry, Backend, Database, Drive, DriveRole, DuplicateGroup, File,
     FileStatus, MigrationPlan, MigrationStep, PlanStatus, PlansDatabase, Priority, SqliteDatabase,
-    StepAction, StepStatus,
+    StepAction, StepStatus, batch::BatchWriter,
 };
 pub use error::{OrdneError, Result};
 pub use classify::{
