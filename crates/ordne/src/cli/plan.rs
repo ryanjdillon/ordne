@@ -11,6 +11,7 @@ pub fn handle_plan_command(
     db: &mut SqliteDatabase,
     subcommand: PlanSubcommand,
     verbose: bool,
+    _quiet: bool,
 ) -> Result<()> {
     match subcommand {
         PlanSubcommand::Create { plan_type, source_drive, target_drive, category_filter, duplicate_group, original_file } => {

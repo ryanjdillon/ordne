@@ -19,7 +19,7 @@ use ordne_lib::{
 use rmcp::{
     ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    // model imports removed
+    model::{ServerCapabilities, ServerInfo},
     tool, tool_handler, tool_router,
 };
 use schemars::JsonSchema;
@@ -59,7 +59,18 @@ impl OrdneServer {
 }
 
 #[tool_handler(router = self.tool_router)]
-impl ServerHandler for OrdneServer {}
+impl ServerHandler for OrdneServer {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo {
+            instructions: Some(
+                "Ordne file management server — index drives, classify files, detect duplicates, and plan migrations."
+                    .into(),
+            ),
+            capabilities: ServerCapabilities::builder().enable_tools().build(),
+            ..Default::default()
+        }
+    }
+}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct StatusResponse {
@@ -544,7 +555,7 @@ impl OrdneServer {
             )
             .map_err(|e| e.to_string())?;
 
-            let dedup_result = refresh_duplicates_for_drive(db, drive.id, algorithm, rehash)
+            let dedup_result = refresh_duplicates_for_drive(db, drive.id, algorithm, rehash, None)
                 .map_err(|e| e.to_string())?;
 
             serde_json::to_string_pretty(&serde_json::json!({
@@ -1217,7 +1228,7 @@ impl OrdneServer {
             self.with_db_mut(|db| {
                 let mut engine = MigrationEngine::new(db, engine_opts);
                 for plan_id in &result.plan_ids {
-                    engine.execute_plan(*plan_id).map_err(|e| e.to_string())?;
+                    engine.execute_plan(*plan_id, None).map_err(|e| e.to_string())?;
                 }
                 Ok::<(), String>(())
             })?;
@@ -1270,7 +1281,7 @@ impl OrdneServer {
 
             let mut engine = MigrationEngine::new(db, engine_opts);
             engine
-                .execute_plan(args.0.plan_id)
+                .execute_plan(args.0.plan_id, None)
                 .map_err(|e| e.to_string())?;
 
             // Get updated plan status

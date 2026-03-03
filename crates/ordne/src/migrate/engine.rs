@@ -8,6 +8,14 @@ use chrono::Utc;
 use std::fs;
 use std::path::Path;
 
+#[derive(Debug, Clone, Default)]
+pub struct MigrationProgress {
+    pub completed_files: i32,
+    pub total_files: i32,
+    pub completed_bytes: i64,
+    pub total_bytes: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct EngineOptions {
     pub dry_run: bool,
@@ -37,7 +45,11 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
         Self { db, options }
     }
 
-    pub fn execute_plan(&mut self, plan_id: i64) -> Result<()> {
+    pub fn execute_plan(
+        &mut self,
+        plan_id: i64,
+        on_progress: Option<&dyn Fn(&MigrationProgress)>,
+    ) -> Result<()> {
         let plan = self
             .db
             .get_plan(plan_id)?
@@ -67,6 +79,8 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
         })?;
 
         let steps = self.db.get_pending_steps(plan_id)?;
+        let total_files = steps.len() as i32;
+        let total_bytes = plan.total_bytes;
         let mut completed_files = 0;
         let mut completed_bytes = 0i64;
 
@@ -77,6 +91,15 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
                     completed_bytes += step_bytes;
                     self.db
                         .update_plan_progress(plan_id, completed_files, completed_bytes)?;
+
+                    if let Some(cb) = &on_progress {
+                        cb(&MigrationProgress {
+                            completed_files,
+                            total_files,
+                            completed_bytes,
+                            total_bytes,
+                        });
+                    }
                 }
                 Err(e) => {
                     log::error!("Step {} failed: {}", step.id, e);
@@ -485,7 +508,7 @@ mod tests {
         };
         let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-        let result = engine.execute_plan(plan_id);
+        let result = engine.execute_plan(plan_id, None);
         assert!(result.is_ok());
 
         assert!(source_file.exists());

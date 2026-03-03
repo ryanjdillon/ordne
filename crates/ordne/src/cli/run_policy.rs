@@ -11,6 +11,7 @@ pub fn handle_run_policy_command(
     path: std::path::PathBuf,
     dry_run: bool,
     execute: bool,
+    quiet: bool,
 ) -> Result<()> {
     if !execute && !dry_run {
         return Err(OrdneError::Config(
@@ -25,7 +26,7 @@ pub fn handle_run_policy_command(
 
     let result = apply_policy(db, &policy)?;
 
-    execute_policy_plans(db, &policy, result.plan_ids, dry_run, execute)
+    execute_policy_plans(db, &policy, result.plan_ids, dry_run, execute, quiet)
 }
 
 fn apply_classification_rules(
@@ -115,6 +116,7 @@ pub fn execute_policy_plans(
     plan_ids: Vec<i64>,
     dry_run: bool,
     execute: bool,
+    _quiet: bool,
 ) -> Result<()> {
     let safety = policy.safety.clone();
     let require_approval = safety.as_ref().and_then(|s| s.require_approval).unwrap_or(false);
@@ -164,7 +166,7 @@ pub fn execute_policy_plans(
 
     let mut engine = MigrationEngine::new(db, engine_opts);
     for plan_id in plan_ids {
-        engine.execute_plan(plan_id)?;
+        engine.execute_plan(plan_id, None)?;
     }
 
     Ok(())

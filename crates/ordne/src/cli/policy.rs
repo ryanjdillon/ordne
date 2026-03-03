@@ -26,6 +26,7 @@ pub fn handle_policy_command(
     _db: &mut SqliteDatabase,
     subcommand: PolicySubcommand,
     _verbose: bool,
+    quiet: bool,
 ) -> Result<()> {
     match subcommand {
         PolicySubcommand::Validate { path } => {
@@ -61,7 +62,7 @@ pub fn handle_policy_command(
             }
 
             let plan_count = result.plan_ids.len();
-            crate::cli::run_policy::execute_policy_plans(_db, &policy, result.plan_ids, dry_run, execute)?;
+            crate::cli::run_policy::execute_policy_plans(_db, &policy, result.plan_ids, dry_run, execute, quiet)?;
 
             println!(
                 "Policy applied: {} ({} plan(s) created)",

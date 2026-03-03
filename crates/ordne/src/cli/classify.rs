@@ -10,6 +10,7 @@ pub fn handle_classify_command(
     config_path: Option<PathBuf>,
     auto_mode: bool,
     verbose: bool,
+    quiet: bool,
 ) -> Result<()> {
     let config_path = config_path.or_else(|| {
         let xdg = xdg::BaseDirectories::new().ok()?;
@@ -42,7 +43,7 @@ pub fn handle_classify_command(
     );
 
     if auto_mode {
-        run_automatic_classification(db, &rules, unclassified, verbose)
+        run_automatic_classification(db, &rules, unclassified, verbose, quiet)
     } else {
         run_interactive_classification(db, &rules, unclassified, verbose)
     }
@@ -53,8 +54,11 @@ fn run_automatic_classification(
     rules: &ClassificationRules,
     files: Vec<ordne_lib::File>,
     verbose: bool,
+    quiet: bool,
 ) -> Result<()> {
-    println!("{} Running automatic classification...", style(">>>").cyan());
+    if !quiet {
+        println!("{} Running automatic classification...", style(">>>").cyan());
+    }
 
     let engine = RuleEngine::new(rules.clone())?;
     let mut classified_count = 0;
@@ -63,7 +67,7 @@ fn run_automatic_classification(
     let pb = if verbose {
         None
     } else {
-        Some(crate::util::progress::create_progress_bar(files.len() as u64, "Classifying files"))
+        Some(crate::util::progress::create_progress_bar(files.len() as u64, "Classifying files", quiet))
     };
 
     for file in files {
@@ -102,9 +106,11 @@ fn run_automatic_classification(
         pb.finish_and_clear();
     }
 
-    println!("\n{} Classification complete", style("✓").green());
-    println!("  Classified: {}", style(classified_count).green());
-    println!("  Skipped: {}", style(skipped_count).yellow());
+    if !quiet {
+        println!("\n{} Classification complete", style("✓").green());
+        println!("  Classified: {}", style(classified_count).green());
+        println!("  Skipped: {}", style(skipped_count).yellow());
+    }
 
     Ok(())
 }

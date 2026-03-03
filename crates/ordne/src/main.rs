@@ -7,15 +7,21 @@ use ordne_lib::Result;
 fn main() -> Result<()> {
     let cli = cli::Cli::parse();
 
+    if cli.verbose && cli.quiet {
+        return Err(ordne_lib::OrdneError::Config(
+            "Cannot use --verbose and --quiet together".to_string(),
+        ));
+    }
+
     let mut db = cli::init_database(cli.db)?;
 
     match cli.command {
         cli::Commands::Drive { action } => {
-            cli::drive::handle_drive_command(&mut db, action, cli.verbose)
+            cli::drive::handle_drive_command(&mut db, action, cli.verbose, cli.quiet)
         }
 
         cli::Commands::Scan { drive_label, path, all } => {
-            cli::scan::handle_scan_command(&mut db, drive_label, path, all, cli.verbose)
+            cli::scan::handle_scan_command(&mut db, drive_label, path, all, cli.verbose, cli.quiet)
         }
 
         cli::Commands::Status { space } => {
@@ -27,15 +33,15 @@ fn main() -> Result<()> {
         }
 
         cli::Commands::Classify { config, auto } => {
-            cli::classify::handle_classify_command(&mut db, config, auto, cli.verbose)
+            cli::classify::handle_classify_command(&mut db, config, auto, cli.verbose, cli.quiet)
         }
 
         cli::Commands::Plan { action } => {
-            cli::plan::handle_plan_command(&mut db, action, cli.verbose)
+            cli::plan::handle_plan_command(&mut db, action, cli.verbose, cli.quiet)
         }
 
         cli::Commands::Migrate { plan_id, dry_run, execute } => {
-            cli::migrate::handle_migrate_command(&mut db, plan_id, dry_run, execute, cli.verbose)
+            cli::migrate::handle_migrate_command(&mut db, plan_id, dry_run, execute, cli.verbose, cli.quiet)
         }
 
         cli::Commands::Rollback { plan_id } => {
@@ -43,7 +49,7 @@ fn main() -> Result<()> {
         }
 
         cli::Commands::Verify { drive } => {
-            cli::verify::handle_verify_command(&mut db, drive, cli.verbose)
+            cli::verify::handle_verify_command(&mut db, drive, cli.verbose, cli.quiet)
         }
 
         cli::Commands::Report => {
@@ -55,19 +61,19 @@ fn main() -> Result<()> {
         }
 
         cli::Commands::Policy { action } => {
-            cli::policy::handle_policy_command(&mut db, action, cli.verbose)
+            cli::policy::handle_policy_command(&mut db, action, cli.verbose, cli.quiet)
         }
 
         cli::Commands::RunPolicy { path, dry_run, execute } => {
-            cli::run_policy::handle_run_policy_command(&mut db, path, dry_run, execute)
+            cli::run_policy::handle_run_policy_command(&mut db, path, dry_run, execute, cli.quiet)
         }
 
         cli::Commands::Rmlint { action } => {
-            cli::rmlint::handle_rmlint_command(&mut db, action, cli.verbose)
+            cli::rmlint::handle_rmlint_command(&mut db, action, cli.verbose, cli.quiet)
         }
 
         cli::Commands::Dedup { action } => {
-            cli::dedup::handle_dedup_command(&mut db, action, cli.verbose)
+            cli::dedup::handle_dedup_command(&mut db, action, cli.verbose, cli.quiet)
         }
     }
 }

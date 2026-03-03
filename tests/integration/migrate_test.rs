@@ -121,7 +121,7 @@ fn test_full_migration_cycle() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    let result = engine.execute_plan(plan_id);
+    let result = engine.execute_plan(plan_id, None);
     assert!(result.is_ok(), "Migration failed: {:?}", result);
 
     let plan = db.get_plan(plan_id).unwrap().unwrap();
@@ -167,7 +167,7 @@ fn test_delete_trash_scenario() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    let result = engine.execute_plan(plan_id);
+    let result = engine.execute_plan(plan_id, None);
     assert!(result.is_ok());
 
     assert!(!trash_file.exists());
@@ -231,7 +231,7 @@ fn test_dedup_scenario() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    let result = engine.execute_plan(plan_id);
+    let result = engine.execute_plan(plan_id, None);
     assert!(result.is_ok());
 
     assert!(original_file.exists());
@@ -284,7 +284,7 @@ fn test_rollback_scenario() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    engine.execute_plan(plan_id).unwrap();
+    engine.execute_plan(plan_id, None).unwrap();
 
     let dest_file = target_path.join("test.txt");
     assert!(dest_file.exists());

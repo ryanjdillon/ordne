@@ -35,20 +35,52 @@ pub struct DedupRefreshResult {
     pub duplicate_files_assigned: usize,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum DedupPhase {
+    #[default]
+    Hashing,
+    Grouping,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DedupProgress {
+    pub phase: DedupPhase,
+    pub files_processed: usize,
+    pub files_total: usize,
+    pub files_hashed: usize,
+    pub files_skipped: usize,
+    pub bytes_hashed: u64,
+}
+
 pub fn refresh_duplicates_for_drive(
     db: &mut SqliteDatabase,
     drive_id: i64,
     algorithm: DedupAlgorithm,
     rehash: bool,
+    on_progress: Option<&dyn Fn(&DedupProgress)>,
 ) -> Result<DedupRefreshResult> {
     let mut result = DedupRefreshResult::default();
 
     let files = list_files_by_drive(db.conn(), drive_id)?;
+    let files_total = files.len();
     let mut hash_map: HashMap<String, Vec<File>> = HashMap::new();
+    let mut bytes_hashed: u64 = 0;
+    let mut files_processed: usize = 0;
 
     for file in files {
-        if file.is_symlink {
+        if file.is_symlink || !std::path::Path::new(&file.abs_path).exists() {
             result.files_skipped += 1;
+            files_processed += 1;
+            if let Some(cb) = &on_progress {
+                cb(&DedupProgress {
+                    phase: DedupPhase::Hashing,
+                    files_processed,
+                    files_total,
+                    files_hashed: result.files_hashed,
+                    files_skipped: result.files_skipped,
+                    bytes_hashed,
+                });
+            }
             continue;
         }
 
@@ -74,10 +106,34 @@ pub fn refresh_duplicates_for_drive(
             }
 
             result.files_hashed += 1;
+            bytes_hashed += file.size_bytes as u64;
             computed
         };
 
         hash_map.entry(hash).or_default().push(file);
+        files_processed += 1;
+
+        if let Some(cb) = &on_progress {
+            cb(&DedupProgress {
+                phase: DedupPhase::Hashing,
+                files_processed,
+                files_total,
+                files_hashed: result.files_hashed,
+                files_skipped: result.files_skipped,
+                bytes_hashed,
+            });
+        }
+    }
+
+    if let Some(cb) = &on_progress {
+        cb(&DedupProgress {
+            phase: DedupPhase::Grouping,
+            files_processed,
+            files_total,
+            files_hashed: result.files_hashed,
+            files_skipped: result.files_skipped,
+            bytes_hashed,
+        });
     }
 
     clear_duplicate_assignments(db.conn())?;
@@ -208,8 +264,14 @@ mod tests {
         let mut db = setup_db();
         let drive_id = insert_drive(&mut db, "drive1");
 
-        let file1 = insert_file(&mut db, drive_id, "/tmp/a.txt");
-        let file2 = insert_file(&mut db, drive_id, "/tmp/b.txt");
+        let dir = tempfile::tempdir().unwrap();
+        let path_a = dir.path().join("a.txt");
+        let path_b = dir.path().join("b.txt");
+        std::fs::write(&path_a, b"same content").unwrap();
+        std::fs::write(&path_b, b"same content").unwrap();
+
+        let file1 = insert_file(&mut db, drive_id, path_a.to_str().unwrap());
+        let file2 = insert_file(&mut db, drive_id, path_b.to_str().unwrap());
 
         db.conn().execute(
             "UPDATE files SET md5_hash = ?1 WHERE id = ?2",
@@ -220,8 +282,9 @@ mod tests {
             ("samehash", file2),
         ).unwrap();
 
-        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Md5, false).unwrap();
+        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Md5, false, None).unwrap();
         assert_eq!(result.groups_created, 1);
         assert_eq!(result.duplicate_files_assigned, 2);
     }
+
 }

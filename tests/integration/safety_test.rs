@@ -112,7 +112,7 @@ fn test_no_delete_without_verified_copy() {
 
     fs::write(&source_file, b"modified content").unwrap();
 
-    let result = engine.execute_plan(plan_id);
+    let result = engine.execute_plan(plan_id, None);
     assert!(result.is_err());
 
     match result {
@@ -181,7 +181,7 @@ fn test_source_hash_reverified_before_delete() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    let result = engine.execute_plan(plan_id);
+    let result = engine.execute_plan(plan_id, None);
     assert!(result.is_err());
 
     assert!(source_file.exists());
@@ -234,7 +234,7 @@ fn test_destination_hash_verified_after_copy() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    let result = engine.execute_plan(plan_id);
+    let result = engine.execute_plan(plan_id, None);
     assert!(result.is_ok());
 
     let dest_file = target_path.join("test.txt");
@@ -304,7 +304,7 @@ fn test_audit_log_for_every_operation() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    engine.execute_plan(plan_id).unwrap();
+    engine.execute_plan(plan_id, None).unwrap();
 
     let audit_after_exec = db.get_audit_entries(None, None, None).unwrap().len();
     assert!(audit_after_exec > audit_after_approve);
@@ -362,7 +362,7 @@ fn test_duplicate_deletion_verifies_original_exists() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    let result = engine.execute_plan(plan_id);
+    let result = engine.execute_plan(plan_id, None);
     assert!(result.is_ok());
 
     assert!(!dup_file.exists());
@@ -401,7 +401,7 @@ fn test_dry_run_makes_no_changes() {
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-    let result = engine.execute_plan(plan_id);
+    let result = engine.execute_plan(plan_id, None);
     assert!(result.is_ok());
 
     assert!(source_file.exists());

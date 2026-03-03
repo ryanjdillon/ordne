@@ -4,6 +4,8 @@ use ordne_lib::{
     MigrationEngine, PlansDatabase, RollbackEngine, SqliteDatabase,
     EngineOptions,
 };
+use crate::util::format::format_bytes;
+use crate::util::progress::create_progress_bar;
 
 pub fn handle_migrate_command(
     db: &mut SqliteDatabase,
@@ -11,6 +13,7 @@ pub fn handle_migrate_command(
     dry_run: bool,
     execute: bool,
     _verbose: bool,
+    quiet: bool,
 ) -> Result<()> {
     if !execute && !dry_run {
         return Err(OrdneError::Config(
@@ -18,15 +21,17 @@ pub fn handle_migrate_command(
         ));
     }
 
-    let _plan = db.get_plan(plan_id)?
+    let plan = db.get_plan(plan_id)?
         .ok_or(OrdneError::PlanNotFound(plan_id))?;
 
-    println!(
-        "{} {} migration plan #{}...",
-        style(">>>").cyan(),
-        if dry_run { "Simulating" } else { "Executing" },
-        plan_id
-    );
+    if !quiet {
+        println!(
+            "{} {} migration plan #{}...",
+            style(">>>").cyan(),
+            if dry_run { "Simulating" } else { "Executing" },
+            plan_id
+        );
+    }
 
     let options = EngineOptions {
         dry_run,
@@ -35,13 +40,27 @@ pub fn handle_migrate_command(
         enforce_safety: true,
     };
 
-    let mut engine = MigrationEngine::new(db, options);
-    engine.execute_plan(plan_id)?;
+    let pb = create_progress_bar(plan.total_files as u64, "Migrating files", quiet || dry_run);
 
-    println!("\n{} Migration {}", 
-        style("✓").green(),
-        if dry_run { "simulation complete" } else { "complete" }
-    );
+    let mut engine = MigrationEngine::new(db, options);
+    engine.execute_plan(plan_id, Some(&|progress| {
+        pb.set_position(progress.completed_files as u64);
+        pb.set_message(format!(
+            "{}/{} files | {} / {}",
+            progress.completed_files,
+            progress.total_files,
+            format_bytes(progress.completed_bytes),
+            format_bytes(progress.total_bytes),
+        ));
+    }))?;
+    pb.finish_and_clear();
+
+    if !quiet {
+        println!("\n{} Migration {}",
+            style("✓").green(),
+            if dry_run { "simulation complete" } else { "complete" }
+        );
+    }
 
     Ok(())
 }
@@ -61,7 +80,7 @@ pub fn handle_rollback_command(
     );
 
     let mut engine = RollbackEngine::new(db, false);
-    
+
     if !engine.can_rollback(plan_id)? {
         return Err(OrdneError::Migration(
             "Cannot rollback: plan contains completed delete operations".to_string()

@@ -54,7 +54,7 @@ pub enum DriveCommands {
     },
 }
 
-pub fn handle_drive_command(db: &mut SqliteDatabase, action: DriveCommands, verbose: bool) -> Result<()> {
+pub fn handle_drive_command(db: &mut SqliteDatabase, action: DriveCommands, verbose: bool, _quiet: bool) -> Result<()> {
     match action {
         DriveCommands::Add { label, path, role, rclone } => {
             add_drive(db, &label, &path, &role, rclone, verbose)
