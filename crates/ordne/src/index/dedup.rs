@@ -96,18 +96,37 @@ pub fn refresh_duplicates_for_drive(
             }
         } else {
             let computed = match algorithm {
-                DedupAlgorithm::Md5 => hash_file_md5(&file.abs_path)?,
-                DedupAlgorithm::Blake3 => hash_file_blake3(&file.abs_path)?,
+                DedupAlgorithm::Md5 => hash_file_md5(&file.abs_path),
+                DedupAlgorithm::Blake3 => hash_file_blake3(&file.abs_path),
             };
 
-            match algorithm {
-                DedupAlgorithm::Md5 => update_file_hash(db.conn(), file.id, Some(&computed), None)?,
-                DedupAlgorithm::Blake3 => update_file_hash(db.conn(), file.id, None, Some(&computed))?,
+            match computed {
+                Ok(hash) => {
+                    match algorithm {
+                        DedupAlgorithm::Md5 => update_file_hash(db.conn(), file.id, Some(&hash), None)?,
+                        DedupAlgorithm::Blake3 => update_file_hash(db.conn(), file.id, None, Some(&hash))?,
+                    }
+                    result.files_hashed += 1;
+                    bytes_hashed += file.size_bytes as u64;
+                    hash
+                }
+                Err(e) => {
+                    log::warn!("Skipping file {}: {}", file.abs_path, e);
+                    result.files_skipped += 1;
+                    files_processed += 1;
+                    if let Some(cb) = &on_progress {
+                        cb(&DedupProgress {
+                            phase: DedupPhase::Hashing,
+                            files_processed,
+                            files_total,
+                            files_hashed: result.files_hashed,
+                            files_skipped: result.files_skipped,
+                            bytes_hashed,
+                        });
+                    }
+                    continue;
+                }
             }
-
-            result.files_hashed += 1;
-            bytes_hashed += file.size_bytes as u64;
-            computed
         };
 
         hash_map.entry(hash).or_default().push(file);
@@ -287,4 +306,16 @@ mod tests {
         assert_eq!(result.duplicate_files_assigned, 2);
     }
 
+    #[test]
+    fn test_refresh_skips_missing_files() {
+        let mut db = setup_db();
+        let drive_id = insert_drive(&mut db, "drive1");
+
+        insert_file(&mut db, drive_id, "/nonexistent/file.txt");
+
+        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Blake3, false, None).unwrap();
+        assert_eq!(result.files_skipped, 1);
+        assert_eq!(result.files_hashed, 0);
+        assert_eq!(result.groups_created, 0);
+    }
 }
