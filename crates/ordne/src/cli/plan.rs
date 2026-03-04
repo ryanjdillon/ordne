@@ -42,6 +42,9 @@ pub fn handle_plan_command(
         PlanSubcommand::Rehash { id } => {
             rehash_plan(db, id)
         }
+        PlanSubcommand::ResolveMissing { id } => {
+            resolve_missing(db, id)
+        }
     }
 }
 
@@ -78,6 +81,10 @@ pub enum PlanSubcommand {
     },
     /// Hash files for plan steps missing pre_hash
     Rehash {
+        id: i64,
+    },
+    /// Mark failed steps as completed when source file no longer exists
+    ResolveMissing {
         id: i64,
     },
 }
@@ -398,6 +405,28 @@ fn rehash_plan(db: &mut SqliteDatabase, id: i64) -> Result<()> {
     println!("  Steps hashed:  {}", result.steps_hashed);
     println!("  Steps failed:  {}", result.steps_failed);
     println!("  Steps skipped: {}", result.steps_skipped);
+
+    Ok(())
+}
+
+fn resolve_missing(db: &mut SqliteDatabase, id: i64) -> Result<()> {
+    use ordne_lib::StepStatus;
+
+    let _plan = db.get_plan(id)?.ok_or(OrdneError::PlanNotFound(id))?;
+    let steps = db.get_steps_for_plan(id)?;
+
+    let mut resolved = 0;
+    for step in &steps {
+        if step.status != StepStatus::Failed {
+            continue;
+        }
+        if !std::path::Path::new(&step.source_path).exists() {
+            db.update_step_status(step.id, StepStatus::Completed, None)?;
+            resolved += 1;
+        }
+    }
+
+    println!("{} Resolved {} missing-file steps as completed", style("✓").green(), resolved);
 
     Ok(())
 }
