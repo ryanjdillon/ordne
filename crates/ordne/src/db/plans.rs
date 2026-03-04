@@ -23,6 +23,7 @@ pub trait PlansDatabase {
         -> Result<()>;
     fn mark_step_executed(&mut self, id: i64) -> Result<()>;
     fn get_pending_steps(&self, plan_id: i64) -> Result<Vec<MigrationStep>>;
+    fn delete_plan(&mut self, id: i64) -> Result<()>;
 }
 
 impl PlansDatabase for crate::db::SqliteDatabase {
@@ -321,6 +322,21 @@ impl PlansDatabase for crate::db::SqliteDatabase {
 
         Ok(steps)
     }
+
+    fn delete_plan(&mut self, id: i64) -> Result<()> {
+        let plan = self.get_plan(id)?.ok_or(OrdneError::PlanNotFound(id))?;
+        if plan.status != PlanStatus::Draft {
+            return Err(OrdneError::Config(format!(
+                "Can only delete draft plans (plan {} is {})",
+                id,
+                plan.status.as_str()
+            )));
+        }
+        let conn = self.conn_mut();
+        conn.execute("DELETE FROM migration_steps WHERE plan_id = ?1", [id])?;
+        conn.execute("DELETE FROM migration_plans WHERE id = ?1", [id])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -379,6 +395,67 @@ mod tests {
         let progress = db.get_plan(id).unwrap().unwrap();
         assert_eq!(progress.completed_files, 50);
         assert_eq!(progress.completed_bytes, 500_000);
+    }
+
+    #[test]
+    fn test_delete_draft_plan() {
+        let mut db = create_test_db();
+
+        db.conn().execute(
+            "INSERT INTO drives (id, label, role, is_online, backend) VALUES (?1, ?2, 'source', 1, 'local')",
+            rusqlite::params![1, "drive1"],
+        ).unwrap();
+
+        let plan = MigrationPlan {
+            id: 0,
+            created_at: Utc::now(),
+            description: Some("Test plan".to_string()),
+            source_drive_id: Some(1),
+            target_drive_id: None,
+            status: PlanStatus::Draft,
+            privilege_level: PrivilegeLevel::User,
+            total_files: 1,
+            total_bytes: 100,
+            completed_files: 0,
+            completed_bytes: 0,
+        };
+
+        let id = db.create_plan(&plan).unwrap();
+        assert!(db.get_plan(id).unwrap().is_some());
+
+        db.delete_plan(id).unwrap();
+        assert!(db.get_plan(id).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_delete_non_draft_plan_fails() {
+        let mut db = create_test_db();
+
+        db.conn().execute(
+            "INSERT INTO drives (id, label, role, is_online, backend) VALUES (?1, ?2, 'source', 1, 'local')",
+            rusqlite::params![1, "drive1"],
+        ).unwrap();
+
+        let plan = MigrationPlan {
+            id: 0,
+            created_at: Utc::now(),
+            description: Some("Test plan".to_string()),
+            source_drive_id: Some(1),
+            target_drive_id: None,
+            status: PlanStatus::Draft,
+            privilege_level: PrivilegeLevel::User,
+            total_files: 1,
+            total_bytes: 100,
+            completed_files: 0,
+            completed_bytes: 0,
+        };
+
+        let id = db.create_plan(&plan).unwrap();
+        db.update_plan_status(id, PlanStatus::Approved).unwrap();
+
+        let result = db.delete_plan(id);
+        assert!(result.is_err());
+        assert!(db.get_plan(id).unwrap().is_some());
     }
 
     #[test]

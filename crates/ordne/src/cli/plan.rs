@@ -1,4 +1,5 @@
-use ordne_lib::{Result, OrdneError, Database};
+use ordne_lib::{Result, OrdneError, AuditDatabase, AuditLogEntry, Database};
+use chrono::Utc;
 use console::style;
 use ordne_lib::{
     DeleteTrashResult, Planner, PlannerOptions, PlansDatabase, PlanStatus, PrivilegeLevel,
@@ -35,6 +36,9 @@ pub fn handle_plan_command(
         PlanSubcommand::Approve { id } => {
             approve_plan(db, id)
         }
+        PlanSubcommand::Delete { id } => {
+            delete_plan(db, id)
+        }
     }
 }
 
@@ -63,6 +67,10 @@ pub enum PlanSubcommand {
         id: i64,
     },
     Approve {
+        id: i64,
+    },
+    /// Delete a draft migration plan
+    Delete {
         id: i64,
     },
 }
@@ -335,6 +343,34 @@ fn approve_plan(db: &mut SqliteDatabase, id: i64) -> Result<()> {
 
     println!("{} Plan #{} approved for execution", style("✓").green(), id);
     println!("\nRun 'ordne migrate {}' to execute", id);
+
+    Ok(())
+}
+
+fn delete_plan(db: &mut SqliteDatabase, id: i64) -> Result<()> {
+    let plan = db.get_plan(id)?.ok_or(OrdneError::PlanNotFound(id))?;
+
+    let steps = db.get_steps_for_plan(id)?;
+    let step_count = steps.len();
+
+    db.log_audit(&AuditLogEntry {
+        id: 0,
+        timestamp: Utc::now(),
+        action: "plan_deleted".to_string(),
+        file_id: None,
+        plan_id: Some(id),
+        drive_id: None,
+        details: Some(format!(
+            "Deleted draft plan '{}' with {} steps",
+            plan.description.as_deref().unwrap_or("(no description)"),
+            step_count
+        )),
+        agent_mode: Some("manual".to_string()),
+    })?;
+
+    db.delete_plan(id)?;
+
+    println!("{} Plan #{} deleted ({} steps removed)", style("✓").green(), id, step_count);
 
     Ok(())
 }

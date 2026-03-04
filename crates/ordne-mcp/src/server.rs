@@ -13,8 +13,8 @@ use ordne_lib::{
         DedupAlgorithm, RmlintImportOptions
     },
     migrate::{EngineOptions, MigrationEngine, Planner, PlannerOptions, RollbackEngine},
-    Backend, BatchWriter, Database, Drive, DriveRole, FileStatus, PlanStatus, PlansDatabase,
-    Priority, PrivilegeLevel, SqliteDatabase, StepStatus,
+    AuditDatabase, AuditLogEntry, Backend, BatchWriter, Database, Drive, DriveRole, FileStatus,
+    PlanStatus, PlansDatabase, Priority, PrivilegeLevel, SqliteDatabase, StepStatus,
 };
 use rmcp::{
     ServerHandler,
@@ -219,6 +219,11 @@ struct PlanShowArgs {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct PlanApproveArgs {
+    plan_id: i64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct PlanDeleteArgs {
     plan_id: i64,
 }
 
@@ -1297,6 +1302,56 @@ impl OrdneServer {
                 "plan_id": args.0.plan_id,
                 "status": "approved",
                 "message": "Plan approved and ready for execution",
+            }))
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    #[tool(description = "Delete a draft migration plan and its steps")]
+    async fn plan_delete(&self, args: Parameters<PlanDeleteArgs>) -> Result<String, String> {
+        self.with_db_mut(|db| {
+            let plan = db
+                .get_plan(args.0.plan_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Plan not found: {}", args.0.plan_id))?;
+
+            if plan.status != PlanStatus::Draft {
+                return Err(format!(
+                    "Can only delete draft plans (plan {} is {})",
+                    args.0.plan_id,
+                    plan.status.as_str()
+                ));
+            }
+
+            let steps = db
+                .get_steps_for_plan(args.0.plan_id)
+                .map_err(|e| e.to_string())?;
+            let step_count = steps.len();
+
+            db.log_audit(&AuditLogEntry {
+                id: 0,
+                timestamp: chrono::Utc::now(),
+                action: "plan_deleted".to_string(),
+                file_id: None,
+                plan_id: Some(args.0.plan_id),
+                drive_id: None,
+                details: Some(format!(
+                    "Deleted draft plan '{}' with {} steps",
+                    plan.description.as_deref().unwrap_or("(no description)"),
+                    step_count
+                )),
+                agent_mode: Some("mcp".to_string()),
+            })
+            .map_err(|e| e.to_string())?;
+
+            db.delete_plan(args.0.plan_id)
+                .map_err(|e: ordne_lib::OrdneError| e.to_string())?;
+
+            serde_json::to_string_pretty(&serde_json::json!({
+                "plan_id": args.0.plan_id,
+                "steps_deleted": step_count,
+                "status": "deleted",
+                "message": format!("Plan {} deleted ({} steps removed)", args.0.plan_id, step_count),
             }))
             .map_err(|e| e.to_string())
         })
