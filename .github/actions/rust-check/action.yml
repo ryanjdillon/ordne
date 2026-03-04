@@ -1,0 +1,14 @@
+name: Rust Check
+description: Install toolchain, cache, build, and test
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
+    - name: Build
+      run: cargo build --verbose
+      shell: bash
+    - name: Run tests
+      run: cargo test --verbose
+      shell: bash
