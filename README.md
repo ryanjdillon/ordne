@@ -21,7 +21,7 @@ Built for messy multi-drive archives you want to clean up and organize without r
 **Roadmap**
 
 - Policy-driven recurring workflows (cron/systemd)
-- Incremental scanning and parallel hashing
+- Incremental scanning
 - MCP status streaming and batch operations
 - See `TODO.md` for the full list
 
@@ -55,8 +55,10 @@ ordne status
 # Classify files
 ordne classify --auto
 
- # Create and execute migration plans
-ordne plan create delete-trash
+# Create, review, approve, and execute a migration plan
+ordne plan create delete-trash --source-drive nas_main
+ordne plan show <plan_id>
+ordne plan approve <plan_id>
 ordne migrate <plan_id> --execute
 ```
 
