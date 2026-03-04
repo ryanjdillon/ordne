@@ -264,6 +264,14 @@ struct RmlintImportArgs {
     clear_existing_duplicates: Option<bool>,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct DbQueryArgs {
+    /// SQL query to execute (SELECT only)
+    sql: String,
+    /// Maximum rows to return (default 100)
+    limit: Option<u32>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DriveStatistics {
     pub file_count: usize,
@@ -1402,6 +1410,72 @@ impl OrdneServer {
                 "completed_plans": completed_plans,
                 "total_bytes_migrated": total_saved,
                 "duplicate_groups_resolved": stats.group_count,
+            }))
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    #[tool(description = "Execute a read-only SQL query against the ordne database")]
+    async fn db_query(&self, args: Parameters<DbQueryArgs>) -> Result<String, String> {
+        let sql = args.0.sql.trim().to_string();
+        let limit = args.0.limit.unwrap_or(100);
+
+        // Validate: only allow SELECT, WITH, EXPLAIN as statement starters
+        let upper = sql.to_uppercase();
+        let first_word = upper.split_whitespace().next().unwrap_or("");
+        if !matches!(first_word, "SELECT" | "WITH" | "EXPLAIN") {
+            return Err(format!("Only SELECT, WITH, and EXPLAIN statements are allowed (got: {})", first_word));
+        }
+
+        // Blacklist mutation keywords anywhere in the query (word-boundary check)
+        let blocked = ["INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE",
+                       "ATTACH", "DETACH", "PRAGMA", "REPLACE"];
+        for keyword in &blocked {
+            for (i, _) in upper.match_indices(keyword) {
+                let before = if i == 0 { true } else { !upper.as_bytes()[i - 1].is_ascii_alphanumeric() };
+                let after_idx = i + keyword.len();
+                let after = if after_idx >= upper.len() { true } else { !upper.as_bytes()[after_idx].is_ascii_alphanumeric() };
+                if before && after {
+                    return Err(format!("Mutation keyword '{}' is not allowed in read-only queries", keyword));
+                }
+            }
+        }
+
+        self.with_db(|db| {
+            let conn = db.conn();
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let columns: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+            let col_count = columns.len();
+
+            let mut rows: Vec<Vec<serde_json::Value>> = Vec::new();
+            let mut raw_rows = stmt.query([]).map_err(|e| e.to_string())?;
+            let mut truncated = false;
+
+            while let Some(row) = raw_rows.next().map_err(|e| e.to_string())? {
+                if rows.len() >= limit as usize {
+                    truncated = true;
+                    break;
+                }
+                let mut vals = Vec::with_capacity(col_count);
+                for i in 0..col_count {
+                    let val: rusqlite::types::Value = row.get(i).map_err(|e| e.to_string())?;
+                    vals.push(match val {
+                        rusqlite::types::Value::Null => serde_json::Value::Null,
+                        rusqlite::types::Value::Integer(n) => serde_json::json!(n),
+                        rusqlite::types::Value::Real(f) => serde_json::json!(f),
+                        rusqlite::types::Value::Text(s) => serde_json::json!(s),
+                        rusqlite::types::Value::Blob(b) => serde_json::json!(format!("<blob {} bytes>", b.len())),
+                    });
+                }
+                rows.push(vals);
+            }
+
+            let row_count = rows.len();
+            serde_json::to_string_pretty(&serde_json::json!({
+                "columns": columns,
+                "rows": rows,
+                "row_count": row_count,
+                "truncated": truncated,
             }))
             .map_err(|e| e.to_string())
         })
