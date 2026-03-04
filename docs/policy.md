@@ -132,3 +132,12 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 ```
+
+## Agent Policy
+
+When using ordne through an AI agent (e.g., Claude Code with the MCP server), these defaults apply:
+
+- **MCP-first** — prefer MCP tools over CLI for all operations. CLI is acceptable only when the MCP tool cannot handle the operation (e.g., `--sudo` for elevated plans).
+- **Never access the database directly** — all reads go through `db_query` (MCP) or CLI commands. All mutations go through purpose-built MCP tools or CLI subcommands.
+- **Native dedup preferred** — use `dedup_refresh` (MCP) or `ordne dedup refresh` (CLI) for duplicate discovery. Treat `rmlint_import` as a non-standard path, used only when explicitly approved by the user.
+- **rmlint replacement mode** — use `clear_existing_duplicates: true` (or `--replace`) only when the user asks to replace current duplicate grouping state.
