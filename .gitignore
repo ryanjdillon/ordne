@@ -1,3 +1,7 @@
+# ordne
+.mcp.json
+*plan*.md
+
 # Rust
 /target/
 Cargo.lock
