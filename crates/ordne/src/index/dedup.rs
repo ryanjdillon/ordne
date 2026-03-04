@@ -32,6 +32,7 @@ impl DedupAlgorithm {
 pub struct DedupRefreshResult {
     pub files_hashed: usize,
     pub files_skipped: usize,
+    pub files_skipped_size: usize,
     pub groups_created: usize,
     pub duplicate_files_assigned: usize,
 }
@@ -50,7 +51,60 @@ pub struct DedupProgress {
     pub files_total: usize,
     pub files_hashed: usize,
     pub files_skipped: usize,
+    pub files_skipped_size: usize,
     pub bytes_hashed: u64,
+}
+
+/// Score a file path for original selection. Higher scores are preferred.
+///
+/// Heuristic (no configuration needed — uses universal path characteristics):
+/// - Base score 1000
+/// - -10 per path component (shorter paths = more likely primary)
+/// - -500 for backup-related segments (`/backups/`, `/backup/`, `.bak/`, `/to-be-organized/`)
+/// - -200 for UUID-like path segments (32+ hex chars with dashes)
+pub fn score_file_path(path: &str) -> i64 {
+    let mut score: i64 = 1000;
+
+    let components: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    score -= 10 * components.len() as i64;
+
+    let lower = path.to_lowercase();
+    for segment in &["/backups/", "/backup/", ".bak/", "/to-be-organized/"] {
+        if lower.contains(segment) {
+            score -= 500;
+        }
+    }
+
+    for component in &components {
+        if is_uuid_like(component) {
+            score -= 200;
+        }
+    }
+
+    score
+}
+
+/// Check if a path component looks UUID-like (32+ hex chars with dashes).
+fn is_uuid_like(s: &str) -> bool {
+    if s.len() < 32 {
+        return false;
+    }
+    let hex_count = s.chars().filter(|c| c.is_ascii_hexdigit()).count();
+    let dash_count = s.chars().filter(|c| *c == '-').count();
+    hex_count >= 32 && dash_count >= 1 && hex_count + dash_count == s.len()
+}
+
+/// Pick the best original file from a set of duplicates.
+/// Returns the ID of the file with the highest path score; ties broken by lowest file ID.
+pub fn pick_original(files: &[File]) -> Option<i64> {
+    files
+        .iter()
+        .max_by(|a, b| {
+            let score_a = score_file_path(&a.abs_path);
+            let score_b = score_file_path(&b.abs_path);
+            score_a.cmp(&score_b).then_with(|| b.id.cmp(&a.id))
+        })
+        .map(|f| f.id)
 }
 
 pub fn refresh_duplicates_for_drive(
@@ -58,6 +112,7 @@ pub fn refresh_duplicates_for_drive(
     drive_id: i64,
     algorithm: DedupAlgorithm,
     rehash: bool,
+    min_size: u64,
     on_progress: Option<&dyn Fn(&DedupProgress)>,
 ) -> Result<DedupRefreshResult> {
     let mut result = DedupRefreshResult::default();
@@ -82,6 +137,24 @@ pub fn refresh_duplicates_for_drive(
                     files_total,
                     files_hashed: result.files_hashed,
                     files_skipped: result.files_skipped,
+                    files_skipped_size: result.files_skipped_size,
+                    bytes_hashed,
+                });
+            }
+            continue;
+        }
+
+        if (file.size_bytes as u64) < min_size {
+            result.files_skipped_size += 1;
+            files_processed += 1;
+            if let Some(cb) = &on_progress {
+                cb(&DedupProgress {
+                    phase: DedupPhase::Hashing,
+                    files_processed,
+                    files_total,
+                    files_hashed: result.files_hashed,
+                    files_skipped: result.files_skipped,
+                    files_skipped_size: result.files_skipped_size,
                     bytes_hashed,
                 });
             }
@@ -125,6 +198,7 @@ pub fn refresh_duplicates_for_drive(
                             files_total,
                             files_hashed: result.files_hashed,
                             files_skipped: result.files_skipped,
+                            files_skipped_size: result.files_skipped_size,
                             bytes_hashed,
                         });
                     }
@@ -144,6 +218,7 @@ pub fn refresh_duplicates_for_drive(
                 files_total,
                 files_hashed: result.files_hashed,
                 files_skipped: result.files_skipped,
+                files_skipped_size: result.files_skipped_size,
                 bytes_hashed,
             });
         }
@@ -158,6 +233,7 @@ pub fn refresh_duplicates_for_drive(
             files_total,
             files_hashed: result.files_hashed,
             files_skipped: result.files_skipped,
+            files_skipped_size: result.files_skipped_size,
             bytes_hashed,
         });
     }
@@ -182,8 +258,7 @@ pub fn refresh_duplicates_for_drive(
             file_ids.push(file.id);
         }
 
-        file_ids.sort_unstable();
-        let original_id = file_ids.first().copied();
+        let original_id = pick_original(&files);
 
         if let Some(original_id) = original_id {
             for file in &files {
@@ -192,6 +267,8 @@ pub fn refresh_duplicates_for_drive(
                 }
             }
         }
+
+        file_ids.sort_unstable();
 
         let drives_vec: Vec<i64> = drives.into_iter().collect();
         let cross_drive = drives_vec.len() > 1;
@@ -252,6 +329,10 @@ mod tests {
     }
 
     fn insert_file(db: &mut SqliteDatabase, drive_id: i64, abs_path: &str) -> i64 {
+        insert_file_with_size(db, drive_id, abs_path, 100)
+    }
+
+    fn insert_file_with_size(db: &mut SqliteDatabase, drive_id: i64, abs_path: &str, size: i64) -> i64 {
         let file = File {
             id: 0,
             drive_id,
@@ -259,7 +340,7 @@ mod tests {
             abs_path: abs_path.to_string(),
             filename: abs_path.split('/').last().unwrap().to_string(),
             extension: None,
-            size_bytes: 100,
+            size_bytes: size,
             md5_hash: None,
             blake3_hash: None,
             created_at: None,
@@ -291,6 +372,44 @@ mod tests {
         db.add_file(&file).unwrap()
     }
 
+    fn make_file(id: i64, abs_path: &str) -> File {
+        File {
+            id,
+            drive_id: 1,
+            path: abs_path.to_string(),
+            abs_path: abs_path.to_string(),
+            filename: abs_path.split('/').last().unwrap().to_string(),
+            extension: None,
+            size_bytes: 100,
+            md5_hash: None,
+            blake3_hash: None,
+            created_at: None,
+            modified_at: None,
+            inode: None,
+            device_num: None,
+            nlinks: None,
+            mime_type: None,
+            is_symlink: false,
+            symlink_target: None,
+            git_remote_url: None,
+            category: None,
+            subcategory: None,
+            target_path: None,
+            target_drive_id: None,
+            priority: Priority::Normal,
+            duplicate_group: None,
+            is_original: false,
+            rmlint_type: None,
+            status: FileStatus::Indexed,
+            migrated_to: None,
+            migrated_to_drive: None,
+            migrated_at: None,
+            verified_hash: None,
+            error: None,
+            indexed_at: chrono::Utc::now(),
+        }
+    }
+
     #[test]
     fn test_refresh_duplicates_for_drive() {
         let mut db = setup_db();
@@ -314,7 +433,7 @@ mod tests {
             ("samehash", file2),
         ).unwrap();
 
-        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Md5, false, None).unwrap();
+        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Md5, false, 0, None).unwrap();
         assert_eq!(result.groups_created, 1);
         assert_eq!(result.duplicate_files_assigned, 2);
     }
@@ -326,9 +445,99 @@ mod tests {
 
         insert_file(&mut db, drive_id, "/nonexistent/file.txt");
 
-        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Blake3, false, None).unwrap();
+        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Blake3, false, 0, None).unwrap();
         assert_eq!(result.files_skipped, 1);
         assert_eq!(result.files_hashed, 0);
         assert_eq!(result.groups_created, 0);
+    }
+
+    #[test]
+    fn test_score_file_path() {
+        // Primary path: short, no penalties
+        let primary = score_file_path("/mnt/data/photos/vacation.jpg");
+        // Backup path: penalized
+        let backup = score_file_path("/mnt/storage/backups/photos/vacation.jpg");
+        assert!(primary > backup, "primary ({primary}) should score higher than backup ({backup})");
+
+        // UUID path: penalized
+        let uuid_path = score_file_path("/mnt/data/thumbs/a1b2c3d4-e5f6-7890-abcd-ef1234567890/file.jpg");
+        assert!(primary > uuid_path, "primary ({primary}) should score higher than uuid ({uuid_path})");
+
+        // Deep path: penalized per component
+        let deep = score_file_path("/a/b/c/d/e/f/g/h/i/j/k/l/file.txt");
+        let shallow = score_file_path("/a/b/file.txt");
+        assert!(shallow > deep, "shallow ({shallow}) should score higher than deep ({deep})");
+    }
+
+    #[test]
+    fn test_pick_original_prefers_primary_over_backup() {
+        let files = vec![
+            make_file(1, "/mnt/storage/backups/docs/report.pdf"),
+            make_file(2, "/mnt/data/docs/report.pdf"),
+        ];
+        assert_eq!(pick_original(&files), Some(2));
+    }
+
+    #[test]
+    fn test_pick_original_penalizes_uuid_paths() {
+        let files = vec![
+            make_file(1, "/mnt/data/thumbs/a1b2c3d4-e5f6-7890-abcd-ef1234567890/thumb.jpg"),
+            make_file(2, "/mnt/data/photos/thumb.jpg"),
+        ];
+        assert_eq!(pick_original(&files), Some(2));
+    }
+
+    #[test]
+    fn test_pick_original_tiebreak_lowest_id() {
+        let files = vec![
+            make_file(5, "/mnt/data/a.txt"),
+            make_file(3, "/mnt/data/b.txt"),
+        ];
+        // Same depth, no penalties — lowest ID wins
+        assert_eq!(pick_original(&files), Some(3));
+    }
+
+    #[test]
+    fn test_min_size_skips_zero_byte_files() {
+        let mut db = setup_db();
+        let drive_id = insert_drive(&mut db, "drive1");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path_a = dir.path().join("a.txt");
+        let path_b = dir.path().join("b.txt");
+        std::fs::write(&path_a, b"").unwrap();
+        std::fs::write(&path_b, b"").unwrap();
+
+        let file1 = insert_file_with_size(&mut db, drive_id, path_a.to_str().unwrap(), 0);
+        let file2 = insert_file_with_size(&mut db, drive_id, path_b.to_str().unwrap(), 0);
+
+        db.conn().execute("UPDATE files SET blake3_hash = ?1 WHERE id = ?2", ("emptyhash", file1)).unwrap();
+        db.conn().execute("UPDATE files SET blake3_hash = ?1 WHERE id = ?2", ("emptyhash", file2)).unwrap();
+
+        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Blake3, false, 1, None).unwrap();
+        assert_eq!(result.groups_created, 0, "zero-byte files should not form groups with min_size=1");
+        assert_eq!(result.files_skipped_size, 2);
+    }
+
+    #[test]
+    fn test_min_size_zero_includes_all() {
+        let mut db = setup_db();
+        let drive_id = insert_drive(&mut db, "drive1");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path_a = dir.path().join("a.txt");
+        let path_b = dir.path().join("b.txt");
+        std::fs::write(&path_a, b"").unwrap();
+        std::fs::write(&path_b, b"").unwrap();
+
+        let file1 = insert_file_with_size(&mut db, drive_id, path_a.to_str().unwrap(), 0);
+        let file2 = insert_file_with_size(&mut db, drive_id, path_b.to_str().unwrap(), 0);
+
+        db.conn().execute("UPDATE files SET blake3_hash = ?1 WHERE id = ?2", ("emptyhash", file1)).unwrap();
+        db.conn().execute("UPDATE files SET blake3_hash = ?1 WHERE id = ?2", ("emptyhash", file2)).unwrap();
+
+        let result = refresh_duplicates_for_drive(&mut db, drive_id, DedupAlgorithm::Blake3, false, 0, None).unwrap();
+        assert_eq!(result.groups_created, 1, "zero-byte files should form groups with min_size=0");
+        assert_eq!(result.files_skipped_size, 0);
     }
 }

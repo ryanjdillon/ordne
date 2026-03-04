@@ -14,6 +14,8 @@ pub enum DedupSubcommand {
         algorithm: String,
         #[arg(long, help = "Recompute hashes even if already present")]
         rehash: bool,
+        #[arg(long, default_value = "1", help = "Minimum file size in bytes for dedup grouping")]
+        min_size: u64,
     },
 }
 
@@ -24,7 +26,7 @@ pub fn handle_dedup_command(
     quiet: bool,
 ) -> Result<()> {
     match subcommand {
-        DedupSubcommand::Refresh { drive, algorithm, rehash } => {
+        DedupSubcommand::Refresh { drive, algorithm, rehash, min_size } => {
             let drive_info = db.get_drive(&drive)?
                 .ok_or_else(|| ordne_lib::OrdneError::DriveNotFound(drive.clone()))?;
 
@@ -68,7 +70,7 @@ pub fn handle_dedup_command(
                 style(&drive).bold()
             ), quiet);
 
-            let result = refresh_duplicates_for_drive(db, drive_info.id, algorithm, rehash, Some(&|progress| {
+            let result = refresh_duplicates_for_drive(db, drive_info.id, algorithm, rehash, min_size, Some(&|progress| {
                 let msg = match progress.phase {
                     DedupPhase::Hashing => format!(
                         "{}/{} hashed | {} skipped | {}",
@@ -89,6 +91,7 @@ pub fn handle_dedup_command(
                 println!("  Bytes scanned: {}", format_bytes(stats.bytes_scanned as i64));
                 println!("  Files hashed: {}", result.files_hashed);
                 println!("  Files skipped: {}", result.files_skipped);
+                println!("  Files skipped (too small): {}", result.files_skipped_size);
                 println!("  Groups created: {}", result.groups_created);
                 println!("  Duplicate files assigned: {}", result.duplicate_files_assigned);
             }

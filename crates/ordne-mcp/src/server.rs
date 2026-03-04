@@ -147,6 +147,7 @@ struct DedupRefreshArgs {
     drive: String,
     algorithm: Option<String>,
     rehash: Option<bool>,
+    min_size: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -563,7 +564,9 @@ impl OrdneServer {
             )
             .map_err(|e| e.to_string())?;
 
-            let dedup_result = refresh_duplicates_for_drive(db, drive.id, algorithm, rehash, None)
+            let min_size = args.0.min_size.unwrap_or(1);
+
+            let dedup_result = refresh_duplicates_for_drive(db, drive.id, algorithm, rehash, min_size, None)
                 .map_err(|e| e.to_string())?;
 
             serde_json::to_string_pretty(&serde_json::json!({
@@ -575,6 +578,7 @@ impl OrdneServer {
                 "bytes_scanned": scan_stats.bytes_scanned,
                 "files_hashed": dedup_result.files_hashed,
                 "files_skipped": dedup_result.files_skipped,
+                "files_skipped_size": dedup_result.files_skipped_size,
                 "groups_created": dedup_result.groups_created,
                 "duplicate_files_assigned": dedup_result.duplicate_files_assigned,
                 "status": "complete",
@@ -999,6 +1003,14 @@ impl OrdneServer {
                             .map_err(|e| e.to_string())?
                     } else {
                         get_files_by_category(db.conn(), category).map_err(|e| e.to_string())?
+                    };
+
+                    // For "duplicates" category, exclude originals to prevent
+                    // deleting the last copy when all members are classified as duplicates
+                    let files = if category == "duplicates" {
+                        files.into_iter().filter(|f| !f.is_original).collect()
+                    } else {
+                        files
                     };
 
                     if files.is_empty() {
