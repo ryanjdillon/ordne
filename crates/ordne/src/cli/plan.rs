@@ -45,6 +45,9 @@ pub fn handle_plan_command(
         PlanSubcommand::ResolveMissing { id } => {
             resolve_missing(db, id)
         }
+        PlanSubcommand::RetryFailed { id, hashed_only } => {
+            retry_failed(db, id, hashed_only)
+        }
     }
 }
 
@@ -86,6 +89,13 @@ pub enum PlanSubcommand {
     /// Mark failed steps as completed when source file no longer exists
     ResolveMissing {
         id: i64,
+    },
+    /// Reset failed steps back to pending for retry
+    RetryFailed {
+        id: i64,
+        /// Only reset steps that have pre_hash set
+        #[arg(long)]
+        hashed_only: bool,
     },
 }
 
@@ -427,6 +437,29 @@ fn resolve_missing(db: &mut SqliteDatabase, id: i64) -> Result<()> {
     }
 
     println!("{} Resolved {} missing-file steps as completed", style("✓").green(), resolved);
+
+    Ok(())
+}
+
+fn retry_failed(db: &mut SqliteDatabase, id: i64, hashed_only: bool) -> Result<()> {
+    use ordne_lib::StepStatus;
+
+    let _plan = db.get_plan(id)?.ok_or(OrdneError::PlanNotFound(id))?;
+    let steps = db.get_steps_for_plan(id)?;
+
+    let mut reset = 0;
+    for step in &steps {
+        if step.status != StepStatus::Failed {
+            continue;
+        }
+        if hashed_only && step.pre_hash.is_none() {
+            continue;
+        }
+        db.update_step_status(step.id, StepStatus::Pending, None)?;
+        reset += 1;
+    }
+
+    println!("{} Reset {} failed steps to pending", style("✓").green(), reset);
 
     Ok(())
 }
