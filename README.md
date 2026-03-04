@@ -91,7 +91,7 @@ ordne-mcp --db ~/.local/share/ordne/ordne.db
 
 ## Documentation
 
-- [Documentation](https://ryanjdillon.github.io/ordne-docs/) - Full guides, walkthroughs, and reference
+- [Documentation](https://ordne.gitbook.io/dillonteknisk-docs/) - Full guides, walkthroughs, and reference
 - [API Reference](https://ryanjdillon.github.io/ordne/ordne_lib/) - Rust API docs (rustdoc)
 - [CLI Reference](docs/cli.md)
 

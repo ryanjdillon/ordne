@@ -1,6 +1,6 @@
 # API Reference
 
-The Rust API reference for ordne is auto-generated with [rustdoc](https://doc.rust-lang.org/rustdoc/) and published to GitHub Pages.
+The Rust API reference for ordne is auto-generated with [rustdoc](https://doc.rust-lang.org/rustdoc/) and deployed to GitHub Pages on merge to `main`.
 
 ## Browse Online
 
