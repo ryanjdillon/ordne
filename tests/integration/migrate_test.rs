@@ -118,6 +118,7 @@ fn test_full_migration_cycle() {
         verify_hashes: false,
         retry_count: 1,
         enforce_safety: false,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -156,7 +157,8 @@ fn test_delete_trash_scenario() {
     let planner_opts = PlannerOptions::default();
     let mut planner = Planner::new(&mut db, planner_opts);
 
-    let plan_id = planner.create_delete_trash_plan(vec![file]).unwrap();
+    let trash_result = planner.create_delete_trash_plan(vec![file]).unwrap();
+    let plan_id = trash_result.user_plan_id.or(trash_result.elevated_plan_id).unwrap();
     planner.approve_plan(plan_id).unwrap();
 
     let engine_opts = EngineOptions {
@@ -164,6 +166,7 @@ fn test_delete_trash_scenario() {
         verify_hashes: false,
         retry_count: 1,
         enforce_safety: false,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -228,6 +231,7 @@ fn test_dedup_scenario() {
         verify_hashes: false,
         retry_count: 1,
         enforce_safety: false,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -281,6 +285,7 @@ fn test_rollback_scenario() {
         verify_hashes: false,
         retry_count: 1,
         enforce_safety: false,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 

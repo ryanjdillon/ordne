@@ -14,7 +14,7 @@ use ordne_lib::{
     },
     migrate::{EngineOptions, MigrationEngine, Planner, PlannerOptions, RollbackEngine},
     Backend, BatchWriter, Database, Drive, DriveRole, FileStatus, PlanStatus, PlansDatabase,
-    Priority, SqliteDatabase, StepStatus,
+    Priority, PrivilegeLevel, SqliteDatabase, StepStatus,
 };
 use rmcp::{
     ServerHandler,
@@ -1093,27 +1093,45 @@ impl OrdneServer {
 
             let mut planner = Planner::new(db, options);
 
-            let plan_id = match input {
+            match input {
                 PlanInput::DeleteTrash { files } => {
-                    planner.create_delete_trash_plan(files).map_err(|e| e.to_string())?
+                    let result = planner.create_delete_trash_plan(files).map_err(|e| e.to_string())?;
+                    let mut response = serde_json::json!({
+                        "type": "delete-trash",
+                        "user_plan_id": result.user_plan_id,
+                        "elevated_plan_id": result.elevated_plan_id,
+                        "user_file_count": result.user_file_count,
+                        "elevated_file_count": result.elevated_file_count,
+                    });
+                    if result.elevated_plan_id.is_some() {
+                        response["note"] = serde_json::json!(
+                            "Elevated plan requires CLI execution with --sudo"
+                        );
+                    }
+                    serde_json::to_string_pretty(&response).map_err(|e| e.to_string())
                 }
-                PlanInput::Dedup { duplicates, original } => {
-                    planner.create_dedup_plan(duplicates, &original).map_err(|e| e.to_string())?
-                }
-                PlanInput::Migrate { files, target_id, target_mount } => {
-                    planner.create_migrate_plan(files, target_id, &target_mount).map_err(|e| e.to_string())?
-                }
-                PlanInput::Offload { files, target_id, target_mount } => {
-                    planner.create_offload_plan(files, target_id, &target_mount).map_err(|e| e.to_string())?
-                }
-            };
+                _ => {
+                    let plan_id = match input {
+                        PlanInput::Dedup { duplicates, original } => {
+                            planner.create_dedup_plan(duplicates, &original).map_err(|e| e.to_string())?
+                        }
+                        PlanInput::Migrate { files, target_id, target_mount } => {
+                            planner.create_migrate_plan(files, target_id, &target_mount).map_err(|e| e.to_string())?
+                        }
+                        PlanInput::Offload { files, target_id, target_mount } => {
+                            planner.create_offload_plan(files, target_id, &target_mount).map_err(|e| e.to_string())?
+                        }
+                        PlanInput::DeleteTrash { .. } => unreachable!(),
+                    };
 
-            serde_json::to_string_pretty(&serde_json::json!({
-                "plan_id": plan_id,
-                "status": "draft",
-                "type": plan_type,
-            }))
-            .map_err(|e| e.to_string())
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "plan_id": plan_id,
+                        "status": "draft",
+                        "type": plan_type,
+                    }))
+                    .map_err(|e| e.to_string())
+                }
+            }
         })
     }
 
@@ -1147,6 +1165,7 @@ impl OrdneServer {
                 "plan": {
                     "id": plan.id,
                     "status": plan.status.as_str(),
+                    "privilege_level": plan.privilege_level.as_str(),
                     "total_files": plan.total_files,
                     "total_bytes": plan.total_bytes,
                     "completed_files": plan.completed_files,
@@ -1249,6 +1268,7 @@ impl OrdneServer {
                 verify_hashes: true,
                 retry_count: 3,
                 enforce_safety: true,
+                use_sudo: false,
             };
             self.with_db_mut(|db| {
                 let mut engine = MigrationEngine::new(db, engine_opts);
@@ -1297,11 +1317,19 @@ impl OrdneServer {
                 return Err("Plan must be approved before execution".to_string());
             }
 
+            if plan.privilege_level == PrivilegeLevel::Elevated {
+                return Err(
+                    "Elevated plans cannot be executed via MCP. Use CLI: ordne migrate <id> --execute --sudo"
+                        .to_string(),
+                );
+            }
+
             let engine_opts = EngineOptions {
                 dry_run: !args.0.execute,
                 verify_hashes: true,
                 retry_count: 3,
                 enforce_safety: true,
+                use_sudo: false,
             };
 
             let mut engine = MigrationEngine::new(db, engine_opts);

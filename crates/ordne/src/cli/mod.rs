@@ -92,6 +92,9 @@ pub enum Commands {
 
         #[arg(long, help = "Execute the migration (required for actual execution)")]
         execute: bool,
+
+        #[arg(long, help = "Use sudo for elevated-privilege deletions")]
+        sudo: bool,
     },
 
     #[command(about = "Rollback a migration")]

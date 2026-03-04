@@ -374,6 +374,7 @@ mod tests {
             source_drive_id: Some(1),
             target_drive_id: Some(2),
             status: PlanStatus::Completed,
+            privilege_level: crate::db::PrivilegeLevel::User,
             total_files: 1,
             total_bytes: 1000,
             completed_files: 1,

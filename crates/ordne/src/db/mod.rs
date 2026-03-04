@@ -199,6 +199,29 @@ pub struct DuplicateGroup {
     pub resolution: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub enum PrivilegeLevel {
+    User,
+    Elevated,
+}
+
+impl PrivilegeLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PrivilegeLevel::User => "user",
+            PrivilegeLevel::Elevated => "elevated",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "user" => Ok(PrivilegeLevel::User),
+            "elevated" => Ok(PrivilegeLevel::Elevated),
+            _ => Err(OrdneError::Config(format!("Invalid privilege level: {}", s))),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MigrationPlan {
     pub id: i64,
@@ -207,6 +230,7 @@ pub struct MigrationPlan {
     pub source_drive_id: Option<i64>,
     pub target_drive_id: Option<i64>,
     pub status: PlanStatus,
+    pub privilege_level: PrivilegeLevel,
     pub total_files: i32,
     pub total_bytes: i64,
     pub completed_files: i32,

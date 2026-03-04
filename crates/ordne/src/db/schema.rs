@@ -1,7 +1,7 @@
 use crate::error::Result;
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 
 pub fn set_pragmas(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -95,6 +95,7 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
             source_drive_id INTEGER REFERENCES drives(id),
             target_drive_id INTEGER REFERENCES drives(id),
             status          TEXT DEFAULT 'draft',
+            privilege_level TEXT DEFAULT 'user',
             total_files     INTEGER,
             total_bytes     INTEGER,
             completed_files INTEGER DEFAULT 0,
@@ -132,8 +133,27 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
     )?;
 
     create_indexes(conn)?;
+    migrate_schema(conn)?;
     set_schema_version(conn)?;
 
+    Ok(())
+}
+
+pub fn migrate_schema(conn: &Connection) -> Result<()> {
+    let current = get_schema_version(conn)?;
+    if let Some(v) = current {
+        if v < 2 {
+            // Add privilege_level column if upgrading from v1
+            let has_column: bool = conn
+                .prepare("SELECT privilege_level FROM migration_plans LIMIT 0")
+                .is_ok();
+            if !has_column {
+                conn.execute_batch(
+                    "ALTER TABLE migration_plans ADD COLUMN privilege_level TEXT DEFAULT 'user'",
+                )?;
+            }
+        }
+    }
     Ok(())
 }
 

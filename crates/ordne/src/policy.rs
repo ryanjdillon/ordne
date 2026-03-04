@@ -212,18 +212,26 @@ pub fn apply_policy(
 
     let mut plan_ids = Vec::new();
     for input in inputs {
-        let plan_id = match input {
-            PlanInput::DeleteTrash { files } => planner.create_delete_trash_plan(files)?,
-            PlanInput::Dedup { duplicates, original } => planner.create_dedup_plan(duplicates, &original)?,
+        match input {
+            PlanInput::DeleteTrash { files } => {
+                let result = planner.create_delete_trash_plan(files)?;
+                if let Some(id) = result.user_plan_id {
+                    plan_ids.push(id);
+                }
+                if let Some(id) = result.elevated_plan_id {
+                    plan_ids.push(id);
+                }
+            }
+            PlanInput::Dedup { duplicates, original } => {
+                plan_ids.push(planner.create_dedup_plan(duplicates, &original)?);
+            }
             PlanInput::Migrate { files, target_id, target_mount } => {
-                planner.create_migrate_plan(files, target_id, &target_mount)?
+                plan_ids.push(planner.create_migrate_plan(files, target_id, &target_mount)?);
             }
             PlanInput::Offload { files, target_id, target_mount } => {
-                planner.create_offload_plan(files, target_id, &target_mount)?
+                plan_ids.push(planner.create_offload_plan(files, target_id, &target_mount)?);
             }
-        };
-
-        plan_ids.push(plan_id);
+        }
     }
 
     Ok(PolicyApplyResult { plan_ids })

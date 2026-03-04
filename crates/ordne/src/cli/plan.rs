@@ -1,8 +1,8 @@
 use ordne_lib::{Result, OrdneError, Database};
 use console::style;
 use ordne_lib::{
-    Planner, PlannerOptions, PlansDatabase, PlanStatus, SqliteDatabase,
-    MigrationStep,
+    DeleteTrashResult, Planner, PlannerOptions, PlansDatabase, PlanStatus, PrivilegeLevel,
+    SqliteDatabase, MigrationStep,
     db::files::{get_files_by_category, get_files_by_category_and_drive, list_files_by_duplicate_group},
 };
 use comfy_table::{Table, Cell, presets::UTF8_FULL};
@@ -81,7 +81,12 @@ fn create_plan(
         println!("{} Creating {} plan...", style(">>>").cyan(), plan_type);
     }
 
-    let plan_id = match plan_type {
+    enum PlanResult {
+        Single(i64),
+        DeleteTrash(DeleteTrashResult),
+    }
+
+    let plan_result = match plan_type {
         "delete-trash" => {
             // Query trash files BEFORE creating planner
             let category = category_filter.unwrap_or("trash");
@@ -105,7 +110,7 @@ fn create_plan(
             };
             let mut planner = Planner::new(db, options);
 
-            planner.create_delete_trash_plan(files)?
+            PlanResult::DeleteTrash(planner.create_delete_trash_plan(files)?)
         }
         "dedup" => {
             let group_id = duplicate_group.ok_or_else(|| OrdneError::Config(
@@ -140,7 +145,7 @@ fn create_plan(
                 dry_run: false,
             };
             let mut planner = Planner::new(db, options);
-            planner.create_dedup_plan(duplicates, &original)?
+            PlanResult::Single(planner.create_dedup_plan(duplicates, &original)?)
         }
         "migrate" | "offload" => {
             let target_label = target_drive.ok_or_else(|| OrdneError::Config(
@@ -175,9 +180,9 @@ fn create_plan(
             let mut planner = Planner::new(db, options);
 
             if plan_type == "migrate" {
-                planner.create_migrate_plan(files, target.id, &target_mount)?
+                PlanResult::Single(planner.create_migrate_plan(files, target.id, &target_mount)?)
             } else {
-                planner.create_offload_plan(files, target.id, &target_mount)?
+                PlanResult::Single(planner.create_offload_plan(files, target.id, &target_mount)?)
             }
         }
         _ => {
@@ -188,15 +193,35 @@ fn create_plan(
         }
     };
 
-    let plan = db.get_plan(plan_id)?.ok_or(OrdneError::PlanNotFound(plan_id))?;
+    match plan_result {
+        PlanResult::Single(plan_id) => {
+            let plan = db.get_plan(plan_id)?.ok_or(OrdneError::PlanNotFound(plan_id))?;
 
-    println!("{} Plan created (ID: {})", style("✓").green(), style(plan_id).bold());
-    println!("  Type: {}", plan_type);
-    println!("  Files: {}", plan.total_files);
-    println!("  Size: {}", crate::util::format::format_bytes(plan.total_bytes));
-    println!("  Status: {}", style(plan.status.as_str()).yellow());
-    println!("\nRun 'ordne plan show {}' to see details", plan_id);
-    println!("Run 'ordne plan approve {}' to approve for execution", plan_id);
+            println!("{} Plan created (ID: {})", style("✓").green(), style(plan_id).bold());
+            println!("  Type: {}", plan_type);
+            println!("  Files: {}", plan.total_files);
+            println!("  Size: {}", crate::util::format::format_bytes(plan.total_bytes));
+            println!("  Status: {}", style(plan.status.as_str()).yellow());
+            println!("\nRun 'ordne plan show {}' to see details", plan_id);
+            println!("Run 'ordne plan approve {}' to approve for execution", plan_id);
+        }
+        PlanResult::DeleteTrash(result) => {
+            if let Some(plan_id) = result.user_plan_id {
+                let plan = db.get_plan(plan_id)?.ok_or(OrdneError::PlanNotFound(plan_id))?;
+                println!("{} User plan created (ID: {})", style("✓").green(), style(plan_id).bold());
+                println!("  Files: {} ({})", result.user_file_count, crate::util::format::format_bytes(plan.total_bytes));
+            }
+            if let Some(plan_id) = result.elevated_plan_id {
+                let plan = db.get_plan(plan_id)?.ok_or(OrdneError::PlanNotFound(plan_id))?;
+                println!("{} Elevated plan created (ID: {})", style("⚡").yellow(), style(plan_id).bold());
+                println!("  Files: {} ({})", result.elevated_file_count, crate::util::format::format_bytes(plan.total_bytes));
+                println!("  {} Requires: ordne migrate {} --execute --sudo", style("Note:").cyan(), plan_id);
+            }
+            if result.user_plan_id.is_none() && result.elevated_plan_id.is_none() {
+                return Err(OrdneError::Config("No trash files found".to_string()));
+            }
+        }
+    }
 
     Ok(())
 }
@@ -243,6 +268,9 @@ fn show_plan(db: &SqliteDatabase, id: i64) -> Result<()> {
     println!("\n{}", style("Overview").bold());
     println!("  Description: {}", plan.description.as_deref().unwrap_or("(no description)"));
     println!("  Status: {}", style(plan.status.as_str()).yellow());
+    if plan.privilege_level == PrivilegeLevel::Elevated {
+        println!("  Privilege: {}", style("elevated").red());
+    }
     println!("  Files: {}", plan.total_files);
     println!("  Total size: {}", crate::util::format::format_bytes(plan.total_bytes));
     println!("  Created: {}", crate::util::format::format_timestamp(&plan.created_at));

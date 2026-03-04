@@ -12,6 +12,7 @@ pub fn handle_migrate_command(
     plan_id: i64,
     dry_run: bool,
     execute: bool,
+    sudo: bool,
     _verbose: bool,
     quiet: bool,
 ) -> Result<()> {
@@ -38,6 +39,7 @@ pub fn handle_migrate_command(
         verify_hashes: true,
         retry_count: 3,
         enforce_safety: true,
+        use_sudo: sudo,
     };
 
     let pb = create_progress_bar(plan.total_files as u64, "Migrating files", quiet || dry_run);

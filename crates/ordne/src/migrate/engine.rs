@@ -1,12 +1,13 @@
 use crate::db::{
     AuditDatabase, AuditLogEntry, Backend, Database, MigrationStep, PlanStatus, PlansDatabase,
-    StepAction, StepStatus,
+    PrivilegeLevel, StepAction, StepStatus,
 };
 use crate::error::{OrdneError, Result};
 use crate::migrate::{hash, rclone, rsync, space};
 use chrono::Utc;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 #[derive(Debug, Clone, Default)]
 pub struct MigrationProgress {
@@ -22,6 +23,7 @@ pub struct EngineOptions {
     pub verify_hashes: bool,
     pub retry_count: u32,
     pub enforce_safety: bool,
+    pub use_sudo: bool,
 }
 
 impl Default for EngineOptions {
@@ -31,6 +33,7 @@ impl Default for EngineOptions {
             verify_hashes: true,
             retry_count: 3,
             enforce_safety: true,
+            use_sudo: false,
         }
     }
 }
@@ -59,6 +62,13 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
             return Err(OrdneError::PlanNotApproved(plan_id));
         }
 
+        if plan.privilege_level == PrivilegeLevel::Elevated && !self.options.use_sudo {
+            return Err(OrdneError::Migration(
+                "Elevated plans require --sudo flag. Use CLI: ordne migrate <id> --execute --sudo"
+                    .to_string(),
+            ));
+        }
+
         if self.options.dry_run {
             log::info!("DRY RUN: Would execute plan {}", plan_id);
             return self.dry_run_plan(plan_id);
@@ -84,6 +94,8 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
         let mut completed_files = 0;
         let mut completed_bytes = 0i64;
 
+        let mut failed_steps = 0;
+
         for step in steps {
             match self.execute_step(&step) {
                 Ok(step_bytes) => {
@@ -102,6 +114,7 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
                     }
                 }
                 Err(e) => {
+                    failed_steps += 1;
                     log::error!("Step {} failed: {}", step.id, e);
                     self.db
                         .update_step_status(step.id, StepStatus::Failed, Some(e.to_string()))?;
@@ -116,10 +129,6 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
                         details: Some(format!("Step failed: {}", e)),
                         agent_mode: Some("automated".to_string()),
                     })?;
-
-                    self.db
-                        .update_plan_status(plan_id, PlanStatus::Aborted)?;
-                    return Err(e);
                 }
             }
         }
@@ -135,11 +144,19 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
             plan_id: Some(plan_id),
             drive_id: None,
             details: Some(format!(
-                "Completed {} files, {} bytes",
-                completed_files, completed_bytes
+                "Completed {} files, {} bytes, {} steps failed",
+                completed_files, completed_bytes, failed_steps
             )),
             agent_mode: Some("automated".to_string()),
         })?;
+
+        if failed_steps > 0 {
+            log::warn!(
+                "Plan {} completed with {} failed steps (see migration_steps with status='failed')",
+                plan_id,
+                failed_steps
+            );
+        }
 
         Ok(())
     }
@@ -299,7 +316,11 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
             }
         }
 
-        fs::remove_file(source_path)?;
+        if self.options.use_sudo {
+            sudo_remove_file(source_path)?;
+        } else {
+            fs::remove_file(source_path)?;
+        }
 
         Ok(file_size)
     }
@@ -390,6 +411,32 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
 
         Ok(())
     }
+}
+
+fn sudo_remove_file(path: &Path) -> Result<()> {
+    let path_str = path
+        .to_str()
+        .ok_or_else(|| OrdneError::Migration("Invalid path for sudo rm".to_string()))?;
+
+    let status = Command::new("sudo")
+        .args(["rm", "--", path_str])
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .map_err(|e| OrdneError::ExternalTool {
+            tool: "sudo".to_string(),
+            message: format!("Failed to spawn sudo: {}", e),
+        })?;
+
+    if !status.success() {
+        return Err(OrdneError::ExternalTool {
+            tool: "sudo rm".to_string(),
+            message: format!("sudo rm exited with status {}", status),
+        });
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -497,7 +544,8 @@ mod tests {
         let planner_opts = crate::migrate::planner::PlannerOptions::default();
         let mut planner = crate::migrate::planner::Planner::new(&mut db, planner_opts);
 
-        let plan_id = planner.create_delete_trash_plan(vec![file]).unwrap();
+        let result = planner.create_delete_trash_plan(vec![file]).unwrap();
+        let plan_id = result.user_plan_id.or(result.elevated_plan_id).unwrap();
         planner.approve_plan(plan_id).unwrap();
 
         let engine_opts = EngineOptions {
@@ -505,6 +553,7 @@ mod tests {
             verify_hashes: false,
             retry_count: 1,
             enforce_safety: false,
+            use_sudo: false,
         };
         let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -546,6 +595,7 @@ mod tests {
             verify_hashes: true,
             retry_count: 1,
             enforce_safety: true,
+            use_sudo: false,
         };
         let mut engine = MigrationEngine::new(&mut db, engine_opts);
 

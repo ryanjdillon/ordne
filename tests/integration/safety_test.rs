@@ -99,7 +99,8 @@ fn test_no_delete_without_verified_copy() {
     let planner_opts = PlannerOptions::default();
     let mut planner = Planner::new(&mut db, planner_opts);
 
-    let plan_id = planner.create_delete_trash_plan(vec![file]).unwrap();
+    let trash_result = planner.create_delete_trash_plan(vec![file]).unwrap();
+    let plan_id = trash_result.user_plan_id.or(trash_result.elevated_plan_id).unwrap();
     planner.approve_plan(plan_id).unwrap();
 
     let engine_opts = EngineOptions {
@@ -107,6 +108,7 @@ fn test_no_delete_without_verified_copy() {
         verify_hashes: true,
         retry_count: 1,
         enforce_safety: true,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -178,6 +180,7 @@ fn test_source_hash_reverified_before_delete() {
         verify_hashes: true,
         retry_count: 1,
         enforce_safety: true,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -231,6 +234,7 @@ fn test_destination_hash_verified_after_copy() {
         verify_hashes: true,
         retry_count: 1,
         enforce_safety: true,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -286,7 +290,8 @@ fn test_audit_log_for_every_operation() {
 
     let audit_before = db.get_audit_entries(None, None, None).unwrap().len();
 
-    let plan_id = planner.create_delete_trash_plan(vec![file]).unwrap();
+    let trash_result = planner.create_delete_trash_plan(vec![file]).unwrap();
+    let plan_id = trash_result.user_plan_id.or(trash_result.elevated_plan_id).unwrap();
 
     let audit_after_create = db.get_audit_entries(None, None, None).unwrap().len();
     assert!(audit_after_create > audit_before);
@@ -301,6 +306,7 @@ fn test_audit_log_for_every_operation() {
         verify_hashes: false,
         retry_count: 1,
         enforce_safety: false,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -359,6 +365,7 @@ fn test_duplicate_deletion_verifies_original_exists() {
         verify_hashes: false,
         retry_count: 1,
         enforce_safety: false,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -390,7 +397,8 @@ fn test_dry_run_makes_no_changes() {
     let planner_opts = PlannerOptions::default();
     let mut planner = Planner::new(&mut db, planner_opts);
 
-    let plan_id = planner.create_delete_trash_plan(vec![file]).unwrap();
+    let trash_result = planner.create_delete_trash_plan(vec![file]).unwrap();
+    let plan_id = trash_result.user_plan_id.or(trash_result.elevated_plan_id).unwrap();
     planner.approve_plan(plan_id).unwrap();
 
     let engine_opts = EngineOptions {
@@ -398,6 +406,7 @@ fn test_dry_run_makes_no_changes() {
         verify_hashes: false,
         retry_count: 1,
         enforce_safety: false,
+        use_sudo: false,
     };
     let mut engine = MigrationEngine::new(&mut db, engine_opts);
 

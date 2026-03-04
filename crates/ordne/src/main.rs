@@ -40,8 +40,8 @@ fn main() -> Result<()> {
             cli::plan::handle_plan_command(&mut db, action, cli.verbose, cli.quiet)
         }
 
-        cli::Commands::Migrate { plan_id, dry_run, execute } => {
-            cli::migrate::handle_migrate_command(&mut db, plan_id, dry_run, execute, cli.verbose, cli.quiet)
+        cli::Commands::Migrate { plan_id, dry_run, execute, sudo } => {
+            cli::migrate::handle_migrate_command(&mut db, plan_id, dry_run, execute, sudo, cli.verbose, cli.quiet)
         }
 
         cli::Commands::Rollback { plan_id } => {

@@ -162,6 +162,7 @@ pub fn execute_policy_plans(
         verify_hashes: true,
         retry_count: 3,
         enforce_safety: true,
+        use_sudo: false,
     };
 
     let mut engine = MigrationEngine::new(db, engine_opts);

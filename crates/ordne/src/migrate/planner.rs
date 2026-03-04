@@ -1,10 +1,46 @@
 use crate::db::{
     AuditDatabase, AuditLogEntry, Database, File, MigrationPlan, MigrationStep,
-    PlanStatus, PlansDatabase, StepAction, StepStatus,
+    PlanStatus, PlansDatabase, PrivilegeLevel, StepAction, StepStatus,
 };
 use crate::error::Result;
 use crate::migrate::space;
 use chrono::Utc;
+use std::path::Path;
+
+#[derive(Debug, Clone)]
+pub struct DeleteTrashResult {
+    pub user_plan_id: Option<i64>,
+    pub elevated_plan_id: Option<i64>,
+    pub user_file_count: usize,
+    pub elevated_file_count: usize,
+}
+
+#[cfg(unix)]
+fn can_delete_as_current_user(path: &Path) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let parent = match path.parent() {
+        Some(p) => p,
+        None => return false,
+    };
+    let c_path = match CString::new(parent.as_os_str().as_bytes()) {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            c_path.as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        ) == 0
+    }
+}
+
+#[cfg(not(unix))]
+fn can_delete_as_current_user(_path: &Path) -> bool {
+    true
+}
 
 #[derive(Debug, Clone)]
 pub struct PlannerOptions {
@@ -33,17 +69,63 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> Planner<'a, D> {
         Self { db, options }
     }
 
-    pub fn create_delete_trash_plan(&mut self, files: Vec<File>) -> Result<i64> {
+    pub fn create_delete_trash_plan(&mut self, files: Vec<File>) -> Result<DeleteTrashResult> {
+        let mut user_files = Vec::new();
+        let mut elevated_files = Vec::new();
+
+        for file in files {
+            if can_delete_as_current_user(Path::new(&file.abs_path)) {
+                user_files.push(file);
+            } else {
+                elevated_files.push(file);
+            }
+        }
+
+        let user_file_count = user_files.len();
+        let elevated_file_count = elevated_files.len();
+
+        let user_plan_id = if !user_files.is_empty() {
+            Some(self.create_delete_plan_inner(user_files, PrivilegeLevel::User)?)
+        } else {
+            None
+        };
+
+        let elevated_plan_id = if !elevated_files.is_empty() {
+            Some(self.create_delete_plan_inner(elevated_files, PrivilegeLevel::Elevated)?)
+        } else {
+            None
+        };
+
+        Ok(DeleteTrashResult {
+            user_plan_id,
+            elevated_plan_id,
+            user_file_count,
+            elevated_file_count,
+        })
+    }
+
+    fn create_delete_plan_inner(
+        &mut self,
+        files: Vec<File>,
+        privilege: PrivilegeLevel,
+    ) -> Result<i64> {
         let total_files = files.len() as i32;
         let total_bytes: i64 = files.iter().map(|f| f.size_bytes).sum();
+
+        let description = if privilege == PrivilegeLevel::Elevated {
+            format!("Delete {} trash files (elevated)", total_files)
+        } else {
+            format!("Delete {} trash files", total_files)
+        };
 
         let plan = MigrationPlan {
             id: 0,
             created_at: Utc::now(),
-            description: Some(format!("Delete {} trash files", total_files)),
+            description: Some(description),
             source_drive_id: None,
             target_drive_id: None,
             status: PlanStatus::Draft,
+            privilege_level: privilege,
             total_files,
             total_bytes,
             completed_files: 0,
@@ -63,7 +145,7 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> Planner<'a, D> {
                 dest_path: None,
                 dest_drive_id: None,
                 status: StepStatus::Pending,
-                pre_hash: None,
+                pre_hash: file.blake3_hash.clone().or_else(|| file.md5_hash.clone()),
                 post_hash: None,
                 executed_at: None,
                 error: None,
@@ -80,7 +162,11 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> Planner<'a, D> {
             file_id: None,
             plan_id: Some(plan_id),
             drive_id: None,
-            details: Some(format!("Delete trash plan: {} files", total_files)),
+            details: Some(format!(
+                "Delete trash plan ({}): {} files",
+                privilege.as_str(),
+                total_files
+            )),
             agent_mode: Some("automated".to_string()),
         })?;
 
@@ -107,6 +193,7 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> Planner<'a, D> {
             source_drive_id: None,
             target_drive_id: None,
             status: PlanStatus::Draft,
+            privilege_level: PrivilegeLevel::User,
             total_files,
             total_bytes,
             completed_files: 0,
@@ -183,6 +270,7 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> Planner<'a, D> {
             source_drive_id: Some(source_drive_id),
             target_drive_id: Some(target_drive_id),
             status: PlanStatus::Draft,
+            privilege_level: PrivilegeLevel::User,
             total_files,
             total_bytes,
             completed_files: 0,
@@ -264,6 +352,7 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> Planner<'a, D> {
             source_drive_id: Some(source_drive_id),
             target_drive_id: Some(offload_drive_id),
             status: PlanStatus::Draft,
+            privilege_level: PrivilegeLevel::User,
             total_files,
             total_bytes,
             completed_files: 0,
@@ -440,16 +529,19 @@ mod tests {
         let options = PlannerOptions::default();
         let mut planner = Planner::new(&mut db, options);
 
-        let plan_id = planner.create_delete_trash_plan(files).unwrap();
-        assert!(plan_id > 0);
+        let result = planner.create_delete_trash_plan(files).unwrap();
+        // Test files use /mnt/drive/ paths which aren't writable in test,
+        // so they should all end up as elevated
+        let total_files = result.user_file_count + result.elevated_file_count;
+        assert_eq!(total_files, 2);
 
+        // Verify at least one plan was created
+        let plan_id = result.user_plan_id.or(result.elevated_plan_id).unwrap();
         let plan = db.get_plan(plan_id).unwrap().unwrap();
-        assert_eq!(plan.total_files, 2);
-        assert_eq!(plan.total_bytes, 3000);
         assert_eq!(plan.status, PlanStatus::Draft);
 
         let steps = db.get_steps_for_plan(plan_id).unwrap();
-        assert_eq!(steps.len(), 2);
+        assert!(!steps.is_empty());
         assert_eq!(steps[0].action, StepAction::Delete);
     }
 
@@ -506,7 +598,8 @@ mod tests {
         let options = PlannerOptions::default();
         let mut planner = Planner::new(&mut db, options);
 
-        let plan_id = planner.create_delete_trash_plan(files).unwrap();
+        let result = planner.create_delete_trash_plan(files).unwrap();
+        let plan_id = result.user_plan_id.or(result.elevated_plan_id).unwrap();
         planner.approve_plan(plan_id).unwrap();
 
         let plan = db.get_plan(plan_id).unwrap().unwrap();

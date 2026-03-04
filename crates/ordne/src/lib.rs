@@ -10,8 +10,8 @@ pub mod util;
 pub use config::Config;
 pub use db::{
     AuditDatabase, AuditLogEntry, Backend, Database, Drive, DriveRole, DuplicateGroup, File,
-    FileStatus, MigrationPlan, MigrationStep, PlanStatus, PlansDatabase, Priority, SqliteDatabase,
-    StepAction, StepStatus, batch::BatchWriter,
+    FileStatus, MigrationPlan, MigrationStep, PlanStatus, PlansDatabase, Priority, PrivilegeLevel,
+    SqliteDatabase, StepAction, StepStatus, batch::BatchWriter,
 };
 pub use error::{OrdneError, Result};
 pub use classify::{
@@ -23,7 +23,8 @@ pub use index::{
     scan_directory, import_rmlint_output, RmlintImportOptions, RmlintImportResult,
 };
 pub use migrate::{
-    EngineOptions, MigrationEngine, Planner, PlannerOptions, RollbackEngine, SpaceInfo,
+    DeleteTrashResult, EngineOptions, MigrationEngine, Planner, PlannerOptions, RollbackEngine,
+    SpaceInfo,
 };
 pub use policy::{
     apply_policy, load_effective_policy, Policy, PolicyApplyResult, PolicyClassification, PolicyPlan,

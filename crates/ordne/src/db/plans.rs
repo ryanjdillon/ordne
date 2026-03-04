@@ -1,4 +1,4 @@
-use crate::db::{MigrationPlan, MigrationStep, PlanStatus, StepAction, StepStatus};
+use crate::db::{MigrationPlan, MigrationStep, PlanStatus, PrivilegeLevel, StepAction, StepStatus};
 use crate::error::{OrdneError, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::OptionalExtension;
@@ -30,13 +30,14 @@ impl PlansDatabase for crate::db::SqliteDatabase {
         let conn = self.conn_mut();
         conn.execute(
             "INSERT INTO migration_plans (description, source_drive_id, target_drive_id,
-                                          status, total_files, total_bytes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                                          status, privilege_level, total_files, total_bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             (
                 &plan.description,
                 plan.source_drive_id,
                 plan.target_drive_id,
                 plan.status.as_str(),
+                plan.privilege_level.as_str(),
                 plan.total_files,
                 plan.total_bytes,
             ),
@@ -48,7 +49,8 @@ impl PlansDatabase for crate::db::SqliteDatabase {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT id, created_at, description, source_drive_id, target_drive_id,
-                    status, total_files, total_bytes, completed_files, completed_bytes
+                    status, privilege_level, total_files, total_bytes,
+                    completed_files, completed_bytes
              FROM migration_plans WHERE id = ?1",
         )?;
 
@@ -64,10 +66,14 @@ impl PlansDatabase for crate::db::SqliteDatabase {
                     source_drive_id: row.get(3)?,
                     target_drive_id: row.get(4)?,
                     status: PlanStatus::from_str(&row.get::<_, String>(5)?).unwrap(),
-                    total_files: row.get(6)?,
-                    total_bytes: row.get(7)?,
-                    completed_files: row.get(8)?,
-                    completed_bytes: row.get(9)?,
+                    privilege_level: PrivilegeLevel::from_str(
+                        &row.get::<_, Option<String>>(6)?.unwrap_or_else(|| "user".to_string()),
+                    )
+                    .unwrap(),
+                    total_files: row.get(7)?,
+                    total_bytes: row.get(8)?,
+                    completed_files: row.get(9)?,
+                    completed_bytes: row.get(10)?,
                 })
             })
             .optional()?;
@@ -80,13 +86,15 @@ impl PlansDatabase for crate::db::SqliteDatabase {
         let query = if let Some(status) = status_filter {
             format!(
                 "SELECT id, created_at, description, source_drive_id, target_drive_id,
-                        status, total_files, total_bytes, completed_files, completed_bytes
+                        status, privilege_level, total_files, total_bytes,
+                        completed_files, completed_bytes
                  FROM migration_plans WHERE status = '{}' ORDER BY created_at DESC",
                 status.as_str()
             )
         } else {
             "SELECT id, created_at, description, source_drive_id, target_drive_id,
-                    status, total_files, total_bytes, completed_files, completed_bytes
+                    status, privilege_level, total_files, total_bytes,
+                    completed_files, completed_bytes
              FROM migration_plans ORDER BY created_at DESC"
                 .to_string()
         };
@@ -104,10 +112,14 @@ impl PlansDatabase for crate::db::SqliteDatabase {
                     source_drive_id: row.get(3)?,
                     target_drive_id: row.get(4)?,
                     status: PlanStatus::from_str(&row.get::<_, String>(5)?).unwrap(),
-                    total_files: row.get(6)?,
-                    total_bytes: row.get(7)?,
-                    completed_files: row.get(8)?,
-                    completed_bytes: row.get(9)?,
+                    privilege_level: PrivilegeLevel::from_str(
+                        &row.get::<_, Option<String>>(6)?.unwrap_or_else(|| "user".to_string()),
+                    )
+                    .unwrap(),
+                    total_files: row.get(7)?,
+                    total_bytes: row.get(8)?,
+                    completed_files: row.get(9)?,
+                    completed_bytes: row.get(10)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -149,8 +161,8 @@ impl PlansDatabase for crate::db::SqliteDatabase {
         conn.execute(
             "INSERT INTO migration_steps (plan_id, file_id, action, source_path,
                                           source_drive_id, dest_path, dest_drive_id,
-                                          status, step_order)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                          status, step_order, pre_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             (
                 step.plan_id,
                 step.file_id,
@@ -161,6 +173,7 @@ impl PlansDatabase for crate::db::SqliteDatabase {
                 step.dest_drive_id,
                 step.status.as_str(),
                 step.step_order,
+                &step.pre_hash,
             ),
         )?;
         Ok(conn.last_insert_rowid())
@@ -342,6 +355,7 @@ mod tests {
             source_drive_id: Some(1),
             target_drive_id: Some(2),
             status: PlanStatus::Draft,
+            privilege_level: PrivilegeLevel::User,
             total_files: 100,
             total_bytes: 1_000_000,
             completed_files: 0,
@@ -393,6 +407,7 @@ mod tests {
             source_drive_id: Some(1),
             target_drive_id: Some(2),
             status: PlanStatus::Draft,
+            privilege_level: PrivilegeLevel::User,
             total_files: 1,
             total_bytes: 1000,
             completed_files: 0,
