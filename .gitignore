@@ -1,3 +1,7 @@
+# ordne
+.mcp.json
+*plan*.md
+
 # Rust
 /target/
 Cargo.lock
@@ -25,6 +29,9 @@ test_output/
 result
 result-*
 .direnv/
+
+# Book (mdbook / GitBook local builds)
+book/
 
 # Development cruft prevention
 /*.sh
