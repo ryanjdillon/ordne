@@ -89,6 +89,7 @@ These must always hold and are tested in `tests/integration/safety_test.rs`:
 
 ### Agent Policy
 
+- **Never access the ordne database directly.** Do not use `sqlite3`, `sqlite3-cli`, `litecli`, or any other database CLI/library to read or write the ordne database. All reads go through `db_query` (MCP) or `ordne` CLI commands. All mutations go through purpose-built MCP tools or `ordne` CLI subcommands. If a needed operation has no MCP tool, the correct response is to implement the tool, not to bypass the control layer. This is critical for unattended/automated workflows (e.g., policy cron jobs) where all actions must be auditable and controlled.
 - Prefer native duplicate discovery via `dedup_refresh` (MCP) or `ordne dedup refresh` (CLI) over rmlint.
 - Treat `rmlint_import` / `ordne rmlint import` as a non-standard path, used only when explicitly approved by the user.
 - When using rmlint import, use replacement mode (`clear_existing_duplicates: true` or `--replace`) only when the user asks to replace current duplicate grouping state.
