@@ -3,7 +3,7 @@ use chrono::Utc;
 use console::style;
 use ordne_lib::{
     DeleteTrashResult, Planner, PlannerOptions, PlansDatabase, PlanStatus, PrivilegeLevel,
-    SqliteDatabase, MigrationStep,
+    SqliteDatabase, MigrationStep, rehash_plan_steps,
     db::files::{get_files_by_category, get_files_by_category_and_drive, list_files_by_duplicate_group},
 };
 use comfy_table::{Table, Cell, presets::UTF8_FULL};
@@ -39,6 +39,9 @@ pub fn handle_plan_command(
         PlanSubcommand::Delete { id } => {
             delete_plan(db, id)
         }
+        PlanSubcommand::Rehash { id } => {
+            rehash_plan(db, id)
+        }
     }
 }
 
@@ -71,6 +74,10 @@ pub enum PlanSubcommand {
     },
     /// Delete a draft migration plan
     Delete {
+        id: i64,
+    },
+    /// Hash files for plan steps missing pre_hash
+    Rehash {
         id: i64,
     },
 }
@@ -371,6 +378,26 @@ fn delete_plan(db: &mut SqliteDatabase, id: i64) -> Result<()> {
     db.delete_plan(id)?;
 
     println!("{} Plan #{} deleted ({} steps removed)", style("✓").green(), id, step_count);
+
+    Ok(())
+}
+
+fn rehash_plan(db: &mut SqliteDatabase, id: i64) -> Result<()> {
+    let _plan = db.get_plan(id)?.ok_or(OrdneError::PlanNotFound(id))?;
+
+    println!("{} Hashing files for plan #{}...", style(">>>").cyan(), id);
+
+    let result = rehash_plan_steps(db, id, Some(&|done, total| {
+        if done % 1000 == 0 {
+            eprintln!("  [{}/{}]", done, total);
+        }
+    }))?;
+
+    println!("{} Rehash complete for plan #{}", style("✓").green(), id);
+    println!("  Steps total:   {}", result.steps_total);
+    println!("  Steps hashed:  {}", result.steps_hashed);
+    println!("  Steps failed:  {}", result.steps_failed);
+    println!("  Steps skipped: {}", result.steps_skipped);
 
     Ok(())
 }

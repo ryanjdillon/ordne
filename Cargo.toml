@@ -30,4 +30,5 @@ kamadak-exif = "0.5"
 xdg = "2.5"
 log = "0.4"
 libc = "0.2"
+rayon = "1"
 tokio = { version = "1", features = ["full"] }

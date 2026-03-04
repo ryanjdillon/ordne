@@ -23,8 +23,8 @@ pub use index::{
     scan_directory, import_rmlint_output, RmlintImportOptions, RmlintImportResult,
 };
 pub use migrate::{
-    DeleteTrashResult, EngineOptions, MigrationEngine, Planner, PlannerOptions, RollbackEngine,
-    SpaceInfo,
+    DeleteTrashResult, EngineOptions, MigrationEngine, Planner, PlannerOptions, RehashResult,
+    RollbackEngine, SpaceInfo, rehash_plan_steps,
 };
 pub use policy::{
     apply_policy, load_effective_policy, Policy, PolicyApplyResult, PolicyClassification, PolicyPlan,

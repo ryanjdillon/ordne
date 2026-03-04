@@ -12,7 +12,7 @@ use ordne_lib::{
         ScanOptions, scan_directory, import_rmlint_output, refresh_duplicates_for_drive,
         DedupAlgorithm, RmlintImportOptions
     },
-    migrate::{EngineOptions, MigrationEngine, Planner, PlannerOptions, RollbackEngine},
+    migrate::{EngineOptions, MigrationEngine, Planner, PlannerOptions, RollbackEngine, rehash_plan_steps},
     AuditDatabase, AuditLogEntry, Backend, BatchWriter, Database, Drive, DriveRole, FileStatus,
     PlanStatus, PlansDatabase, Priority, PrivilegeLevel, SqliteDatabase, StepStatus,
 };
@@ -224,6 +224,11 @@ struct PlanApproveArgs {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct PlanDeleteArgs {
+    plan_id: i64,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct PlanRehashArgs {
     plan_id: i64,
 }
 
@@ -1352,6 +1357,29 @@ impl OrdneServer {
                 "steps_deleted": step_count,
                 "status": "deleted",
                 "message": format!("Plan {} deleted ({} steps removed)", args.0.plan_id, step_count),
+            }))
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    #[tool(description = "Hash files for plan steps missing pre_hash, enabling safe delete execution")]
+    async fn plan_rehash(&self, args: Parameters<PlanRehashArgs>) -> Result<String, String> {
+        self.with_db_mut(|db| {
+            let _plan = db
+                .get_plan(args.0.plan_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Plan not found: {}", args.0.plan_id))?;
+
+            let result = rehash_plan_steps(db, args.0.plan_id, None)
+                .map_err(|e| e.to_string())?;
+
+            serde_json::to_string_pretty(&serde_json::json!({
+                "plan_id": args.0.plan_id,
+                "steps_total": result.steps_total,
+                "steps_hashed": result.steps_hashed,
+                "steps_failed": result.steps_failed,
+                "steps_skipped": result.steps_skipped,
+                "status": "complete",
             }))
             .map_err(|e| e.to_string())
         })
