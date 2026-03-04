@@ -5,6 +5,7 @@ use crate::db::{
 use crate::error::{OrdneError, Result};
 use crate::migrate::{hash, rclone, rsync, space};
 use chrono::Utc;
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -94,10 +95,31 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
         let mut completed_files = 0;
         let mut completed_bytes = 0i64;
 
+        // Pre-flight parallel hashing for delete-only plans
+        let all_deletes = steps.iter().all(|s| s.action == StepAction::Delete);
+        let hash_cache: HashMap<i64, String> = if all_deletes && self.options.enforce_safety {
+            use rayon::prelude::*;
+            steps
+                .par_iter()
+                .filter_map(|step| {
+                    step.pre_hash.as_ref()?;
+                    let path = Path::new(&step.source_path);
+                    if !path.exists() {
+                        return None;
+                    }
+                    hash::compute_blake3_hash(path)
+                        .ok()
+                        .map(|h| (step.id, h))
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
+
         let mut failed_steps = 0;
 
         for step in steps {
-            match self.execute_step(&step) {
+            match self.execute_step(&step, &hash_cache) {
                 Ok(step_bytes) => {
                     completed_files += 1;
                     completed_bytes += step_bytes;
@@ -161,7 +183,11 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
         Ok(())
     }
 
-    fn execute_step(&mut self, step: &MigrationStep) -> Result<i64> {
+    fn execute_step(
+        &mut self,
+        step: &MigrationStep,
+        hash_cache: &HashMap<i64, String>,
+    ) -> Result<i64> {
         log::info!(
             "Executing step {}: {:?} {} -> {:?}",
             step.id,
@@ -176,7 +202,7 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
         let result = match step.action {
             StepAction::Copy => self.execute_copy(step),
             StepAction::Move => self.execute_move(step),
-            StepAction::Delete => self.execute_delete(step),
+            StepAction::Delete => self.execute_delete(step, hash_cache),
             StepAction::Hardlink => self.execute_hardlink(step),
             StepAction::Symlink => self.execute_symlink(step),
         };
@@ -296,7 +322,11 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
         Ok(bytes)
     }
 
-    fn execute_delete(&mut self, step: &MigrationStep) -> Result<i64> {
+    fn execute_delete(
+        &mut self,
+        step: &MigrationStep,
+        hash_cache: &HashMap<i64, String>,
+    ) -> Result<i64> {
         let source_path = Path::new(&step.source_path);
 
         if !source_path.exists() {
@@ -308,7 +338,18 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
 
         if self.options.enforce_safety {
             if let Some(expected_hash) = &step.pre_hash {
-                hash::verify_source_unchanged(source_path, expected_hash)?;
+                if let Some(actual) = hash_cache.get(&step.id) {
+                    // Use pre-computed hash from batch phase
+                    if actual != expected_hash {
+                        return Err(OrdneError::SourceChanged {
+                            expected: expected_hash.clone(),
+                            actual: actual.clone(),
+                        });
+                    }
+                } else {
+                    // Fallback: compute hash inline
+                    hash::verify_source_unchanged(source_path, expected_hash)?;
+                }
             } else {
                 return Err(OrdneError::Migration(
                     "Cannot delete without hash verification".to_string(),
@@ -599,7 +640,7 @@ mod tests {
         };
         let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
-        let result = engine.execute_delete(&step);
+        let result = engine.execute_delete(&step, &HashMap::new());
         assert!(result.is_err());
     }
 }
