@@ -118,6 +118,10 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
 
         let mut failed_steps = 0;
 
+        const DB_BATCH_SIZE: usize = 1000;
+        self.db.begin_transaction()?;
+        let mut batch_count = 0;
+
         for step in steps {
             match self.execute_step(&step, &hash_cache) {
                 Ok(step_bytes) => {
@@ -153,7 +157,15 @@ impl<'a, D: Database + PlansDatabase + AuditDatabase> MigrationEngine<'a, D> {
                     })?;
                 }
             }
+            batch_count += 1;
+            if batch_count >= DB_BATCH_SIZE {
+                self.db.commit_transaction()?;
+                self.db.begin_transaction()?;
+                batch_count = 0;
+            }
         }
+
+        self.db.commit_transaction()?;
 
         self.db
             .update_plan_status(plan_id, PlanStatus::Completed)?;
