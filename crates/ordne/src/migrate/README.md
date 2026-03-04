@@ -6,8 +6,9 @@ The Migration Module is the most critical component of Ordne, responsible for sa
 
 ### Modules
 
-- **planner.rs**: Creates migration plans from classified files
-- **engine.rs**: Executes migration plans with safety checks
+- **planner.rs**: Creates migration plans from classified files, with privilege-level split (user/elevated)
+- **engine.rs**: Executes migration plans with safety checks, pre-flight batch hashing, and batched DB writes
+- **rehash.rs**: Parallel blake3 hashing of plan steps missing pre_hash (via rayon)
 - **rollback.rs**: Reverses completed migration steps
 - **space.rs**: Manages disk space and enforces 50% headroom rule
 - **hash.rs**: Computes and verifies file hashes (Blake3/MD5)
@@ -143,6 +144,7 @@ let engine_opts = EngineOptions {
     verify_hashes: true,
     retry_count: 3,
     enforce_safety: true,
+    use_sudo: false,
 };
 let mut engine = MigrationEngine::new(&mut db, engine_opts);
 
@@ -172,9 +174,11 @@ if needs_rollback {
 
 3. **Execution Phase**
    - Pre-flight checks (space, drives online)
+   - For delete-only plans: parallel batch hashing via rayon, results cached in HashMap for O(1) lookup
+   - DB writes batched every 1000 steps (explicit transactions)
    - For each step in order:
      - Mark step InProgress
-     - Compute source hash (if verify_hashes=true)
+     - Verify source hash (from cache or inline computation)
      - Execute operation (copy, move, delete, etc.)
      - Verify destination hash (if applicable)
      - Mark step Completed
@@ -274,7 +278,9 @@ All operations return `Result<T>` with detailed error types:
 
 ## Performance Considerations
 
-- **Parallel Hashing**: Future enhancement for multi-threaded hashing
+- **Parallel Hashing**: Pre-flight batch hashing via rayon for delete-only plans; `rehash_plan_steps()` for on-demand parallel hashing of unhashed steps
+- **Batched DB Writes**: Explicit transactions committed every 1000 steps (reduces 3.5M implicit transactions to ~3500 for a 700K-step plan)
+- **Hash Cache**: Pre-computed hashes stored in HashMap for O(1) lookup during step execution
 - **Batch Size**: Optimized to balance safety and performance
 - **Rsync Flags**: Using `--checksum`, `--partial`, `--sparse` for efficiency
 - **Space Checks**: Performed once per batch, not per file
@@ -289,10 +295,8 @@ All operations return `Result<T>` with detailed error types:
 
 - [ ] Parallel migration of independent files
 - [ ] Resume interrupted migrations
-- [ ] Incremental hash verification (don't re-hash unchanged files)
 - [ ] Compression during migration
 - [ ] Encryption support
-- [ ] Progress callbacks for UI integration
 - [ ] Bandwidth limiting for network transfers
 - [ ] Smart retry with exponential backoff
 
